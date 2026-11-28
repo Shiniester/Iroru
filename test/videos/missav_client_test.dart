@@ -60,65 +60,25 @@ ResponseBody _metadataResponse(Object body, {int statusCode = 200}) =>
       },
     );
 
-class _CancelAwareAdapter extends _Adapter {
-  _CancelAwareAdapter(super.respond);
-
-  int cancelledFetches = 0;
-
-  @override
-  Future<ResponseBody> fetch(
-    RequestOptions options,
-    Stream<Uint8List>? requestStream,
-    Future<void>? cancelFuture,
-  ) async {
-    final cancelError = options.cancelToken?.cancelError;
-    if (cancelError != null) {
-      cancelledFetches++;
-      throw cancelError;
-    }
-    requests.add(options);
-    return respond(options);
-  }
-}
-
-class _BlockingRequestTransformer implements Transformer {
-  _BlockingRequestTransformer(this.started, this.release);
-
-  final Completer<void> started;
-  final Future<void> release;
-  final FusedTransformer _delegate = FusedTransformer.sync();
-
-  @override
-  Future<String> transformRequest(RequestOptions options) async {
-    if (!started.isCompleted) started.complete();
-    await release;
-    return _delegate.transformRequest(options);
-  }
-
-  @override
-  Future<dynamic> transformResponse(
-    RequestOptions options,
-    ResponseBody responseBody,
-  ) => _delegate.transformResponse(options, responseBody);
-}
-
 const missavAccountBaseUrlKey = 'missav_account_base_url';
 
 class _MemorySecureStorage implements FlutterSecureStorage {
-  static const cookieKey = 'iroru.missav_session_cookie';
+  static const legacyCookieKey = 'iroru.missav_session_cookie';
+  static const sessionRecordKey = 'iroru.missav_verified_session';
 
   final values = <String, String>{};
   Future<void> Function()? beforeWrite;
 
-  String? get cookie => values[cookieKey];
+  String? get cookie {
+    final record = values[sessionRecordKey];
+    return record == null ? null : jsonDecode(record)['cookie'] as String;
+  }
 
   set cookie(String? value) {
     if (value == null) {
-      values.remove(cookieKey);
-      values.remove('iroru.missav_verified_session');
+      values.remove(sessionRecordKey);
     } else {
-      values[cookieKey] = value;
-      values['iroru.missav_verified_session'] = jsonEncode({
+      values[sessionRecordKey] = jsonEncode({
         'cookie': value,
         'userAgent': 'Test browser',
         'host': MissavClient.origin,
@@ -4007,23 +3967,22 @@ void main() {
           if (request.uri.origin != MissavClient.origin) {
             return _response('Unavailable', statusCode: HttpStatus.notFound);
           }
-          if (request.uri.path.endsWith('/api/login')) {
-            return _metadataResponse({
-              'user': {'name': 'signed-in-viewer'},
-            });
+          if (request.uri.path == '/en/saved') {
+            return _response(
+              '<body x-data="{user: {name: \'Saved viewer\'}}"></body>',
+            );
           }
           return _response('<main><h1>Account collection</h1></main>');
         });
         final client = MissavClient(
           dio: Dio()..httpClientAdapter = adapter,
           metadataDio: _emptyMetadataDio(),
-          secureStorage: _MemorySecureStorage()..cookie = 'XSRF-TOKEN=token',
+          secureStorage: _storedBrowserSession(),
           contentHosts: [mirror, ...missavOfficialBaseUrls],
         );
         addTearDown(client.dispose);
-        await client.initialize();
         client.selectMirror(mirror);
-        await client.login(email: 'viewer@example.test', password: 'password');
+        expect(await client.restoreAccount(), isTrue);
         adapter.requests.clear();
 
         final page = await client.browse(client.collectionUrl(collection));
@@ -4086,8 +4045,17 @@ void main() {
           userAgent: 'Browser UA',
         );
         client.selectMirror(mirror);
-        client.useVerifiedBrowserTransport(browser);
-        await client.login(email: 'viewer@example.test', password: 'password');
+        await client.commitBrowserLogin(
+          browser,
+          cookieHeader: 'XSRF-TOKEN=token; session=authenticated',
+          userAgent: 'Browser UA',
+          user: {'name': 'signed-in-viewer'},
+          expectedGeneration: client.sessionGeneration,
+          ensureCurrent: () {},
+          mediaRoute: (uri) => uri,
+          resetMedia: () async {},
+        );
+        expect(documents, isEmpty);
 
         final details = await client.details(
           const VideoItem(
@@ -4788,37 +4756,6 @@ eval(function(p,a,c,k,e,d){e=function(c){return c.toString(36)};if(!''.replace(/
   );
 
   test(
-    'cancels a login before the replacement transport can send it',
-    () async {
-      final transformStarted = Completer<void>();
-      final releaseTransform = Completer<void>();
-      final nativeAdapter = _Adapter((_) => _response('{}'));
-      final browserAdapter = _CancelAwareAdapter((_) => _response('{}'));
-      final dio = Dio()..httpClientAdapter = nativeAdapter;
-      dio.transformer = _BlockingRequestTransformer(
-        transformStarted,
-        releaseTransform.future,
-      );
-      final client = MissavClient(
-        metadataDio: _emptyMetadataDio(),
-        dio: dio,
-        secureStorage: _MemorySecureStorage()..cookie = 'XSRF-TOKEN=token%3D',
-      );
-      addTearDown(client.dispose);
-
-      final login = client.login(email: 'user@example.test', password: 'pw');
-      await transformStarted.future;
-      client.useVerifiedBrowserTransport(browserAdapter);
-      releaseTransform.complete();
-
-      await expectLater(login, throwsA(isA<MissavException>()));
-
-      expect(browserAdapter.requests, isEmpty);
-      expect(nativeAdapter.requests, isEmpty);
-    },
-  );
-
-  test(
     'closes replaced browser adapters and both owned adapters on dispose',
     () {
       final nativeAdapter = _Adapter((_) => _response('{}'));
@@ -5423,13 +5360,9 @@ eval(function(p,a,c,k,e,d){e=function(c){return c.toString(36)};if(!''.replace(/
     },
   );
 
-  for (final (storageFails, persistent) in [
-    (false, false),
-    (true, false),
-    (true, true),
-  ]) {
+  for (final storageFails in [false, true]) {
     test('keeps the previous account if login persistence is interrupted '
-        '(storage failure: $storageFails, persistent: $persistent)', () async {
+        '(storage failure: $storageFails)', () async {
       final storage = _storedBrowserSession();
       final native = _Adapter(
         (_) => _response('<body x-data="{user: {name: \'Previous\'}}"></body>'),
@@ -5453,12 +5386,10 @@ eval(function(p,a,c,k,e,d){e=function(c){return c.toString(36)};if(!''.replace(/
       var cancelled = false;
       var writes = 0;
       storage.beforeWrite = () async {
-        if (++writes == 2) {
+        if (++writes == 1) {
           saving.complete();
           await finishSaving.future;
-        }
-        if (storageFails && (writes == 2 || persistent && writes > 2)) {
-          throw StateError('Storage write failed.');
+          if (storageFails) throw StateError('Storage write failed.');
         }
       };
 
@@ -5485,7 +5416,7 @@ eval(function(p,a,c,k,e,d){e=function(c){return c.toString(36)};if(!''.replace(/
 
       expect(client.isLoggedIn, isTrue);
       expect(client.accountName, 'Previous');
-      if (!persistent) expect(storage.values, previousValues);
+      expect(storage.values, previousValues);
       final afterRestart = MissavClient(
         dio: Dio()
           ..httpClientAdapter = _Adapter((request) {
@@ -5840,74 +5771,6 @@ eval(function(p,a,c,k,e,d){e=function(c){return c.toString(36)};if(!''.replace(/
     expect(client.activeMirrorHost, 'missav.ws');
   });
 
-  test('login stays on the fixed missav.ai account origin', () async {
-    final loginHosts = <String>[];
-    final adapter = _Adapter((request) {
-      if (request.method == 'POST' && request.uri.path.endsWith('/api/login')) {
-        loginHosts.add(request.uri.host);
-      }
-      return request.uri.path.endsWith('/api/login')
-          ? _response('{"user":{"name":"ai-viewer"}}')
-          : _response('<html></html>');
-    });
-    final client = MissavClient(
-      dio: Dio()..httpClientAdapter = adapter,
-      metadataDio: _emptyMetadataDio(),
-      secureStorage: _MemorySecureStorage(),
-      restoreSavedSession: (_, _, _, _) async {},
-    );
-    addTearDown(client.dispose);
-
-    await client.login(
-      email: 'viewer@example.invalid',
-      password: 'sample-password',
-    );
-
-    expect(loginHosts, ['missav.ai']);
-    expect(client.isLoggedIn, isTrue);
-  });
-
-  test('login does not fall back to a legacy public line', () async {
-    final loginHosts = <String>[];
-    final adapter = _Adapter((request) {
-      if (request.method == 'POST' && request.uri.path.endsWith('/api/login')) {
-        loginHosts.add(request.uri.host);
-      }
-      if (request.method == 'GET' && request.uri.path == '/en') {
-        return _response(
-          '<html></html>',
-          headers: {
-            'set-cookie': ['XSRF-TOKEN=token%3D; Path=/; Secure'],
-          },
-        );
-      }
-      if (request.uri.host == 'missav.ws') {
-        return request.uri.path.endsWith('/api/login')
-            ? _response('{"user":{"name":"ws-viewer"}}')
-            : _response('<html></html>');
-      }
-      return _response('Gateway error', statusCode: HttpStatus.badGateway);
-    });
-    final client = MissavClient(
-      dio: Dio()..httpClientAdapter = adapter,
-      metadataDio: _emptyMetadataDio(),
-      secureStorage: _MemorySecureStorage(),
-      restoreSavedSession: (_, _, _, _) async {},
-    );
-    addTearDown(client.dispose);
-
-    await expectLater(
-      client.login(
-        email: 'viewer@example.invalid',
-        password: 'sample-password',
-      ),
-      throwsA(isA<MissavException>()),
-    );
-
-    expect(loginHosts, ['missav.ai']);
-    expect(client.isLoggedIn, isFalse);
-  });
-
   test(
     'keeps playback direct until the restored account is confirmed',
     () async {
@@ -5993,138 +5856,6 @@ eval(function(p,a,c,k,e,d){e=function(c){return c.toString(36)};if(!''.replace(/
       expect(next.url, 'http://127.0.0.1/media');
     },
   );
-
-  for (final (status, headers, errorType) in [
-    (403, <String, List<String>>{}, MissavAccessDeniedException),
-    (
-      429,
-      {
-        HttpHeaders.retryAfterHeader: [HttpDate.format(DateTime.utc(2030, 4))],
-      },
-      MissavRateLimitException,
-    ),
-    (
-      503,
-      {
-        'cf-mitigated': ['challenge'],
-      },
-      MissavVerificationRequiredException,
-    ),
-  ]) {
-    test('login stops on HTTP $status with the classified response', () async {
-      final adapter = _Adapter(
-        (request) => request.method == 'POST'
-            ? _response('Source response', statusCode: status, headers: headers)
-            : _response('<html></html>'),
-      );
-      final client = MissavClient(
-        dio: Dio()..httpClientAdapter = adapter,
-        secureStorage: _MemorySecureStorage(),
-      );
-      addTearDown(client.dispose);
-
-      await expectLater(
-        client.login(email: 'viewer@example.invalid', password: 'sample'),
-        throwsA(
-          predicate<MissavException>(
-            (error) =>
-                error.runtimeType == errorType &&
-                (error is! MissavRateLimitException ||
-                    error.retryAt == DateTime.utc(2030, 4)),
-          ),
-        ),
-      );
-      expect(
-        adapter.requests.where((request) => request.method == 'POST'),
-        hasLength(1),
-      );
-      expect(adapter.requests.map((request) => request.uri.host).toSet(), {
-        'missav.ai',
-      });
-    });
-  }
-
-  test('login ignores a legacy account host preference', () async {
-    SharedPreferences.setMockInitialValues({
-      missavAccountBaseUrlKey: 'https://missav.ws',
-    });
-    final loginHosts = <String>[];
-    final adapter = _Adapter((request) {
-      if (request.method == 'POST' && request.uri.path.endsWith('/api/login')) {
-        loginHosts.add(request.uri.host);
-      }
-      if (request.uri.host == 'missav.ai') {
-        return request.uri.path.endsWith('/api/login')
-            ? _response('{"user":{"name":"ai-viewer"}}')
-            : _response('<html></html>');
-      }
-      return _response(
-        '<title>Just a moment...</title>',
-        statusCode: HttpStatus.forbidden,
-      );
-    });
-    final client = MissavClient(
-      dio: Dio()..httpClientAdapter = adapter,
-      metadataDio: _emptyMetadataDio(),
-      secureStorage: _MemorySecureStorage(),
-      restoreSavedSession: (_, _, _, _) async {},
-    );
-    addTearDown(client.dispose);
-
-    await client.login(
-      email: 'viewer@example.invalid',
-      password: 'sample-password',
-    );
-
-    expect(loginHosts, ['missav.ai']);
-    expect(client.isLoggedIn, isTrue);
-  });
-
-  test('browser login uses the fixed account origin', () async {
-    SharedPreferences.setMockInitialValues({
-      missavAccountBaseUrlKey: 'https://missav.ws',
-    });
-    final storage = _MemorySecureStorage();
-    final native = _Adapter((_) => _response('<html></html>'));
-    final browser = _Adapter((request) {
-      if (request.method == 'POST' && request.uri.path.endsWith('/api/login')) {
-        return _response(
-          '{"user":{"name":"browser-viewer"}}',
-          headers: {
-            'content-type': ['application/json'],
-            'set-cookie': ['session=browser; Path=/; Secure'],
-          },
-        );
-      }
-      return _response('<html></html>');
-    });
-    final client = MissavClient(
-      dio: Dio()..httpClientAdapter = native,
-      metadataDio: _emptyMetadataDio(),
-      secureStorage: storage,
-    );
-    addTearDown(client.dispose);
-    await client.initialize();
-    client.useVerifiedBrowserTransport(browser);
-
-    await client.login(
-      email: 'viewer@example.invalid',
-      password: 'sample-password',
-    );
-
-    final record =
-        jsonDecode(storage.values['iroru.missav_verified_session']!) as Map;
-    expect(record['host'], MissavClient.origin);
-    expect(client.isLoggedIn, isTrue);
-    expect(
-      browser.requests
-          .where((request) => request.uri.path.endsWith('/api/login'))
-          .single
-          .uri
-          .host,
-      'missav.ai',
-    );
-  });
 
   test('keeps a saved mirror preference', () async {
     const savedHost = 'www.thisav02.com';
@@ -6340,103 +6071,6 @@ eval(function(p,a,c,k,e,d){e=function(c){return c.toString(36)};if(!''.replace(/
     expect(restoreCalls, 0);
   });
 
-  test('login uses the verified browser without restoring another', () async {
-    final nativeAdapter = _Adapter(
-      (_) => _response(
-        '<title>Just a moment...</title>',
-        statusCode: HttpStatus.forbidden,
-      ),
-    );
-    final browserAdapter = _Adapter((request) {
-      if (request.uri.path.endsWith('/api/login')) {
-        return _response(
-          '{"user":{"name":"browser-viewer"}}',
-          headers: {
-            'content-type': ['application/json'],
-          },
-        );
-      }
-      return _response('<html></html>');
-    });
-    var restoreCalls = 0;
-    final client = MissavClient(
-      metadataDio: _emptyMetadataDio(),
-      dio: Dio()..httpClientAdapter = nativeAdapter,
-      secureStorage: _MemorySecureStorage(),
-      restoreSavedSession: (client, expectedGeneration, _, _) async {
-        restoreCalls++;
-      },
-    );
-    addTearDown(client.dispose);
-    await client.importVerifiedSession(
-      cookieHeader: 'XSRF-TOKEN=token%3D',
-      userAgent: 'Browser UA',
-    );
-    client.useVerifiedBrowserTransport(browserAdapter);
-
-    await client.login(
-      email: 'viewer@example.invalid',
-      password: 'sample-password',
-    );
-
-    expect(restoreCalls, 0);
-    expect(nativeAdapter.requests, isEmpty);
-    expect(
-      browserAdapter.requests.any(
-        (request) =>
-            request.method == 'POST' && request.uri.path == '/en/api/login',
-      ),
-      isTrue,
-    );
-    expect(client.accountName, 'browser-viewer');
-  });
-
-  test('login returns content to the selected mirror', () async {
-    const mirrorHost = 'www.missav9.net';
-    final nativeAdapter = _Adapter(
-      (request) => request.uri.host == mirrorHost
-          ? _response(_searchCatalogHtml(['after-login']))
-          : _response(
-              '<title>Just a moment...</title>',
-              statusCode: HttpStatus.forbidden,
-            ),
-    );
-    final browserAdapter = _Adapter((request) {
-      if (request.uri.path.endsWith('/api/login')) {
-        return _response(
-          '{"user":{"name":"mirror-viewer"}}',
-          headers: {
-            'content-type': ['application/json'],
-          },
-        );
-      }
-      return _response('<html></html>');
-    });
-    final client = MissavClient(
-      metadataDio: _emptyMetadataDio(),
-      dio: Dio()..httpClientAdapter = nativeAdapter,
-      secureStorage: _MemorySecureStorage(),
-    );
-    addTearDown(client.dispose);
-    await client.initialize();
-    client.selectMirror('https://$mirrorHost');
-    await client.importVerifiedSession(
-      cookieHeader: 'session=browser',
-      userAgent: 'Browser UA',
-    );
-    client.useVerifiedBrowserTransport(browserAdapter);
-
-    await client.login(
-      email: 'viewer@example.invalid',
-      password: 'sample-password',
-    );
-
-    expect(browserAdapter.closeCalls, 0);
-    expect(client.activeMirrorHost, mirrorHost);
-    final page = await client.browse('https://missav.ai/cn/release');
-    expect(page.videos.single.id, 'after-login');
-  });
-
   test('loads the first page without a separate probe', () async {
     var restoreCalls = 0;
     final adapter = _Adapter((_) => _response('<main></main>'));
@@ -6466,8 +6100,10 @@ eval(function(p,a,c,k,e,d){e=function(c){return c.toString(36)};if(!''.replace(/
         'test/fixtures/missav/detail.html',
       ).readAsString();
       final adapter = _Adapter((options) {
-        if (options.uri.path.endsWith('/api/login')) {
-          return _response('{"user":{"email":"viewer@example.invalid"}}');
+        if (options.uri.path == '/en/saved') {
+          return _response(
+            '<body x-data="{user: {email: \'viewer@example.invalid\'}}"></body>',
+          );
         }
         if (options.uri.path == '/api/items/source-123/view') {
           return _response(
@@ -6482,12 +6118,12 @@ eval(function(p,a,c,k,e,d){e=function(c){return c.toString(36)};if(!''.replace(/
       final client = MissavClient(
         metadataDio: _emptyMetadataDio(),
         dio: Dio()..httpClientAdapter = adapter,
-        secureStorage: _MemorySecureStorage(),
+        secureStorage: _storedBrowserSession(),
       );
       addTearDown(client.dispose);
       client.setLocale('ja');
 
-      await client.login(email: 'viewer@example.invalid', password: 'sample');
+      expect(await client.restoreAccount(), isTrue);
       final accountStates = <bool>[];
       client.addListener(() => accountStates.add(client.isLoggedIn));
 
@@ -6825,52 +6461,46 @@ eval(function(p,a,c,k,e,d){e=function(c){return c.toString(36)};if(!''.replace(/
     },
   );
 
-  for (final failingLogin in [false, true]) {
-    test(
-      'authentication failure updates account state (login=$failingLogin)',
-      () async {
-        var loginRequests = 0;
-        final adapter = _Adapter((options) {
-          if (options.uri.path.endsWith('/api/login') && ++loginRequests == 1) {
-            return _response('{"user":{"name":"Saved account"}}');
-          }
-          return _response('{}', statusCode: HttpStatus.unauthorized);
-        });
-        final storage = _MemorySecureStorage()
-          ..cookie = 'XSRF-TOKEN=token%3D; clearance=verified';
-        final client = MissavClient(
-          metadataDio: _emptyMetadataDio(),
-          dio: Dio()..httpClientAdapter = adapter,
-          secureStorage: storage,
-        );
-        addTearDown(client.dispose);
-        await client.login(email: 'viewer@example.test', password: 'sample');
-        expect(client.isLoggedIn, isTrue);
-
-        final operation = failingLogin
-            ? client.login(email: 'other@example.test', password: 'wrong')
-            : client.setVideoFavorite(
-                const VideoDetails(
-                  video: VideoItem(
-                    id: 'sample',
-                    title: 'Sample',
-                    pageUrl: 'https://missav.ai/cn/sample',
-                  ),
-                  sourceId: 'source-123',
-                ),
-                true,
-              );
-        await expectLater(
-          operation,
-          throwsA(isA<MissavAuthenticationException>()),
-        );
-
-        expect(client.isLoggedIn, failingLogin);
-        expect(client.accountName, failingLogin ? 'Saved account' : isNull);
-        expect(storage.cookie, 'XSRF-TOKEN=token%3D; clearance=verified');
-      },
+  test('authentication failure updates account state', () async {
+    var rejected = false;
+    final adapter = _Adapter(
+      (_) => rejected
+          ? _response('{}', statusCode: HttpStatus.unauthorized)
+          : _response(
+              '<body x-data="{user: {name: \'Saved account\'}}"></body>',
+            ),
     );
-  }
+    final storage = _MemorySecureStorage()
+      ..cookie = 'XSRF-TOKEN=token%3D; clearance=verified';
+    final client = MissavClient(
+      metadataDio: _emptyMetadataDio(),
+      dio: Dio()..httpClientAdapter = adapter,
+      secureStorage: storage,
+    );
+    addTearDown(client.dispose);
+    expect(await client.restoreAccount(), isTrue);
+    expect(client.isLoggedIn, isTrue);
+    rejected = true;
+
+    await expectLater(
+      client.setVideoFavorite(
+        const VideoDetails(
+          video: VideoItem(
+            id: 'sample',
+            title: 'Sample',
+            pageUrl: 'https://missav.ai/cn/sample',
+          ),
+          sourceId: 'source-123',
+        ),
+        true,
+      ),
+      throwsA(isA<MissavAuthenticationException>()),
+    );
+
+    expect(client.isLoggedIn, isFalse);
+    expect(client.accountName, isNull);
+    expect(storage.cookie, 'XSRF-TOKEN=token%3D; clearance=verified');
+  });
 
   test(
     'updates video favorites through the observed source endpoint',
@@ -6888,7 +6518,8 @@ eval(function(p,a,c,k,e,d){e=function(c){return c.toString(36)};if(!''.replace(/
       final client = MissavClient(
         metadataDio: _emptyMetadataDio(),
         dio: Dio()..httpClientAdapter = adapter,
-        secureStorage: _MemorySecureStorage(),
+        secureStorage: _MemorySecureStorage()
+          ..cookie = 'XSRF-TOKEN=token%3D; clearance=verified',
       );
       addTearDown(client.dispose);
 
@@ -6909,8 +6540,40 @@ eval(function(p,a,c,k,e,d){e=function(c){return c.toString(36)};if(!''.replace(/
         request.uri.toString(),
         'https://missav.ai/api/items/source-123/save',
       );
+      expect(_cookieHeader(request), 'XSRF-TOKEN=token%3D; clearance=verified');
+      expect(request.headers['X-XSRF-TOKEN'], 'token=');
     },
   );
+
+  test('account requests reject redirects to another official host', () async {
+    final adapter = _Adapter(
+      (_) => _response(
+        '',
+        statusCode: HttpStatus.found,
+        headers: {
+          HttpHeaders.locationHeader: ['https://missav.ws/api/history'],
+        },
+      ),
+    );
+    final client = MissavClient(
+      metadataDio: _emptyMetadataDio(),
+      dio: Dio()..httpClientAdapter = adapter,
+      secureStorage: _storedBrowserSession(),
+    );
+    addTearDown(client.dispose);
+
+    await expectLater(
+      client.clearWatchHistory(),
+      throwsA(
+        isA<MissavException>().having(
+          (error) => error.message,
+          'message',
+          'MissAV account request redirected to another host.',
+        ),
+      ),
+    );
+    expect(adapter.requests.single.uri.origin, MissavClient.origin);
+  });
 
   test('loads an actor source ID before updating its favorite', () async {
     final fixture = await File(
@@ -7039,260 +6702,6 @@ eval(function(p,a,c,k,e,d){e=function(c){return c.toString(36)};if(!''.replace(/
   });
 
   test(
-    'posts the login contract on missav.ai despite a legacy preference',
-    () async {
-      SharedPreferences.setMockInitialValues({
-        missavAccountBaseUrlKey: 'https://missav.live',
-      });
-      final storage = _MemorySecureStorage();
-      storage.values['iroru.missav_verified_session'] = jsonEncode({
-        'cookie': 'XSRF-TOKEN=token%3D',
-        'userAgent': 'Browser UA',
-        'host': MissavClient.origin,
-      });
-      late RequestOptions loginRequest;
-      final adapter = _Adapter((options) {
-        if (options.method != 'POST' ||
-            !options.uri.path.endsWith('/api/login')) {
-          return _response(
-            '<html></html>',
-            headers: {
-              'set-cookie': ['XSRF-TOKEN=token%3D; Path=/; Secure'],
-            },
-          );
-        }
-        loginRequest = options;
-        return _response(
-          '{"user":{"email":"account@example.invalid"}}',
-          headers: {
-            'content-type': ['application/json'],
-            'set-cookie': ['session=authenticated; Path=/; Secure'],
-          },
-        );
-      });
-      final client = MissavClient(
-        metadataDio: _emptyMetadataDio(),
-        dio: Dio()..httpClientAdapter = adapter,
-        secureStorage: storage,
-      );
-      addTearDown(client.dispose);
-
-      await client.login(
-        email: 'account@example.invalid',
-        password: 'test-password',
-      );
-
-      expect(loginRequest.method, 'POST');
-      expect(
-        loginRequest.uri.toString(),
-        '${MissavClient.origin}/en/api/login',
-      );
-      expect(loginRequest.data, {
-        'email': 'account@example.invalid',
-        'password': 'test-password',
-        'remember': true,
-      });
-      expect(_cookieHeader(loginRequest), 'XSRF-TOKEN=token%3D');
-      expect(loginRequest.headers['X-XSRF-TOKEN'], 'token=');
-      expect(
-        loginRequest.headers['Accept'],
-        'application/json, text/plain, */*',
-      );
-      expect(loginRequest.headers['X-Requested-With'], 'XMLHttpRequest');
-      expect(loginRequest.headers['Origin'], MissavClient.origin);
-      expect(loginRequest.headers['Referer'], '${MissavClient.origin}/');
-      expect(loginRequest.headers['Accept-Language'], 'en-US,en;q=0.9');
-      expect(loginRequest.headers['Cache-Control'], 'no-cache');
-      expect(_headerValue(loginRequest, 'User-Agent'), 'Browser UA');
-      expect(storage.cookie, contains('session=authenticated'));
-      final record =
-          jsonDecode(storage.values['iroru.missav_verified_session']!) as Map;
-      expect(record['host'], MissavClient.origin);
-      expect(client.isLoggedIn, isTrue);
-      expect(client.accountName, 'account@example.invalid');
-    },
-  );
-
-  test('refreshes XSRF and retries login after HTTP 419', () async {
-    var loginAttempts = 0;
-    final adapter = _Adapter((options) {
-      if (options.method == 'POST') {
-        loginAttempts++;
-        if (loginAttempts == 1) {
-          return _response(
-            'Page expired',
-            statusCode: 419,
-            headers: {
-              'content-type': ['text/html; charset=utf-8'],
-            },
-          );
-        }
-        return _response(
-          '{"user":{"email":"account@example.invalid"}}',
-          headers: {
-            'content-type': ['application/json'],
-            'set-cookie': ['session=authenticated; Path=/; Secure'],
-          },
-        );
-      }
-      return _response(
-        '<html></html>',
-        headers: {
-          'content-type': ['text/html; charset=utf-8'],
-          'set-cookie': ['XSRF-TOKEN=fresh%3D; Path=/; Secure'],
-        },
-      );
-    });
-    final client = MissavClient(
-      metadataDio: _emptyMetadataDio(),
-      dio: Dio()..httpClientAdapter = adapter,
-      secureStorage: _MemorySecureStorage(),
-    );
-    addTearDown(client.dispose);
-
-    await client.login(
-      email: 'account@example.invalid',
-      password: 'test-password',
-    );
-
-    expect(adapter.requests.map((request) => request.method), [
-      'GET',
-      'POST',
-      'GET',
-      'POST',
-    ]);
-    expect(_cookieHeader(adapter.requests[3]), contains('XSRF-TOKEN=fresh%3D'));
-    expect(client.isLoggedIn, isTrue);
-  });
-
-  test('confirms a native login through the home page', () async {
-    final adapter = _Adapter((options) {
-      if (options.method == 'POST') {
-        return _response(
-          '',
-          headers: {
-            'set-cookie': ['session=authenticated; Path=/; Secure'],
-          },
-        );
-      }
-      return _response(
-        '<html><body x-data="{user: {name: \'Confirmed viewer\'}}">'
-        '</body></html>',
-      );
-    });
-    final client = MissavClient(
-      metadataDio: _emptyMetadataDio(),
-      dio: Dio()..httpClientAdapter = adapter,
-      secureStorage: _MemorySecureStorage()..cookie = 'XSRF-TOKEN=token%3D',
-    );
-    addTearDown(client.dispose);
-
-    await client.login(
-      email: 'account@example.invalid',
-      password: 'test-password',
-    );
-
-    expect(adapter.requests.map((request) => request.method), ['POST', 'GET']);
-    expect(client.isLoggedIn, isTrue);
-    expect(client.accountName, 'Confirmed viewer');
-  });
-
-  test('rejects an error response that only mentions a user', () async {
-    final adapter = _Adapter((options) {
-      if (options.method == 'POST') {
-        return _response(
-          '{"message":"Invalid user or password"}',
-          headers: {
-            'content-type': ['application/json'],
-          },
-        );
-      }
-      return _response('<html><body></body></html>');
-    });
-    final client = MissavClient(
-      metadataDio: _emptyMetadataDio(),
-      dio: Dio()..httpClientAdapter = adapter,
-      secureStorage: _MemorySecureStorage()..cookie = 'XSRF-TOKEN=token%3D',
-    );
-    addTearDown(client.dispose);
-
-    await expectLater(
-      client.login(
-        email: 'account@example.invalid',
-        password: 'wrong-password',
-      ),
-      throwsA(isA<MissavException>()),
-    );
-    expect(client.isLoggedIn, isFalse);
-    expect(client.accountName, isNull);
-  });
-
-  test(
-    'a late login response cannot replace a newer account session',
-    () async {
-      final firstResponse = Completer<ResponseBody>();
-      final secondResponse = Completer<ResponseBody>();
-      final firstSent = Completer<void>();
-      final secondSent = Completer<void>();
-      final storage = _MemorySecureStorage()..cookie = 'XSRF-TOKEN=token%3D';
-      final adapter = _Adapter((options) {
-        final email = (options.data as Map)['email'];
-        if (email == 'first@example.invalid') {
-          firstSent.complete();
-          return firstResponse.future;
-        }
-        secondSent.complete();
-        return secondResponse.future;
-      });
-      final client = MissavClient(
-        metadataDio: _emptyMetadataDio(),
-        dio: Dio()..httpClientAdapter = adapter,
-        secureStorage: storage,
-      );
-      addTearDown(client.dispose);
-
-      final firstLogin = client.login(
-        email: 'first@example.invalid',
-        password: 'first-password',
-      );
-      final firstLoginRejected = expectLater(
-        firstLogin,
-        throwsA(isA<MissavException>()),
-      );
-      await firstSent.future;
-      final secondLogin = client.login(
-        email: 'second@example.invalid',
-        password: 'second-password',
-      );
-      await secondSent.future;
-
-      secondResponse.complete(
-        _response(
-          '{"user":{"email":"second@example.invalid"}}',
-          headers: {
-            'content-type': ['application/json'],
-            'set-cookie': ['session=second; Path=/; Secure'],
-          },
-        ),
-      );
-      await secondLogin;
-      firstResponse.complete(
-        _response(
-          '{"user":{"email":"first@example.invalid"}}',
-          headers: {
-            'content-type': ['application/json'],
-            'set-cookie': ['session=first; Path=/; Secure'],
-          },
-        ),
-      );
-
-      await firstLoginRejected;
-      expect(storage.cookie, 'XSRF-TOKEN=token%3D; session=second');
-      expect(client.accountName, 'second@example.invalid');
-    },
-  );
-
-  test(
     'an imported session wins over a delayed response-cookie write',
     () async {
       _selectOriginAccountHost();
@@ -7397,7 +6806,9 @@ eval(function(p,a,c,k,e,d){e=function(c){return c.toString(36)};if(!''.replace(/
   test(
     'logout clears the local source session without an unverified endpoint',
     () async {
-      final storage = _MemorySecureStorage()..cookie = 'session=source-only';
+      final storage = _MemorySecureStorage()
+        ..cookie = 'session=source-only'
+        ..values[_MemorySecureStorage.legacyCookieKey] = 'session=legacy';
       final adapter = _Adapter((_) => _response('{}'));
       final client = MissavClient(
         metadataDio: _emptyMetadataDio(),
@@ -7410,6 +6821,10 @@ eval(function(p,a,c,k,e,d){e=function(c){return c.toString(36)};if(!''.replace(/
       await client.importVerifiedSession(
         cookieHeader: 'session=source-only',
         userAgent: 'Browser UA',
+      );
+      expect(
+        storage.values[_MemorySecureStorage.legacyCookieKey],
+        'session=legacy',
       );
       await client.logout();
 
@@ -7699,88 +7114,6 @@ eval(function(p,a,c,k,e,d){e=function(c){return c.toString(36)};if(!''.replace(/
   });
 
   group('bound account origin', () {
-    test('a failed fixed-origin login keeps the saved session', () async {
-      final storage = _MemorySecureStorage()
-        ..values['iroru.missav_verified_session'] = jsonEncode({
-          'cookie': 'session=saved',
-          'userAgent': 'Saved Browser UA',
-          'host': MissavClient.origin,
-        });
-      final adapter = _Adapter((request) {
-        if (request.method == 'POST') {
-          return _response('', statusCode: HttpStatus.unauthorized);
-        }
-        if (request.uri.path == '/en/saved') {
-          return _response(
-            '<body x-data="{user: {name: \'Saved viewer\'}}"></body>',
-          );
-        }
-        return _response('<html></html>');
-      });
-      final client = MissavClient(
-        dio: Dio()..httpClientAdapter = adapter,
-        metadataDio: _emptyMetadataDio(),
-        secureStorage: storage,
-      );
-      addTearDown(client.dispose);
-
-      await expectLater(
-        client.login(email: 'viewer@example.test', password: 'wrong'),
-        throwsA(isA<MissavAuthenticationException>()),
-      );
-
-      expect(
-        adapter.requests.every(
-          (request) => request.uri.origin == MissavClient.origin,
-        ),
-        isTrue,
-      );
-      expect(await client.restoreAccount(), isTrue);
-      expect(client.accountName, 'Saved viewer');
-      expect(_cookieHeader(adapter.requests.last), 'session=saved');
-      final record =
-          jsonDecode(storage.values['iroru.missav_verified_session']!) as Map;
-      expect(record['host'], MissavClient.origin);
-      expect(record['cookie'], 'session=saved');
-    });
-
-    test('native login stores missav.ai despite a legacy preference', () async {
-      SharedPreferences.setMockInitialValues({
-        missavAccountBaseUrlKey: 'https://missav.ws',
-      });
-      final storage = _MemorySecureStorage()..cookie = 'XSRF-TOKEN=token%3D';
-      final loginAdapter = _Adapter((request) {
-        return request.method == 'POST'
-            ? _response(
-                '{"user":{"name":"fixed-origin viewer"}}',
-                headers: {
-                  'set-cookie': ['session=fixed; Path=/; Secure'],
-                },
-              )
-            : _response('<html></html>');
-      });
-      final client = MissavClient(
-        dio: Dio()..httpClientAdapter = loginAdapter,
-        metadataDio: _emptyMetadataDio(),
-        secureStorage: storage,
-      );
-      addTearDown(client.dispose);
-
-      await client.login(
-        email: 'viewer@example.invalid',
-        password: 'sample-password',
-      );
-
-      expect(
-        loginAdapter.requests.map((request) => request.uri.origin).toSet(),
-        {MissavClient.origin},
-      );
-      final record =
-          jsonDecode(storage.values['iroru.missav_verified_session']!) as Map;
-      expect(record['host'], MissavClient.origin);
-      expect(record['cookie'], contains('session=fixed'));
-    });
-
     test(
       'browser import binds missav.ai across restart and isolates its cookie',
       () async {
@@ -7880,7 +7213,7 @@ eval(function(p,a,c,k,e,d){e=function(c){return c.toString(36)};if(!''.replace(/
           if (savedHost != null) missavAccountBaseUrlKey: savedHost,
         });
         final storage = _MemorySecureStorage()
-          ..values[_MemorySecureStorage.cookieKey] = 'session=legacy';
+          ..values[_MemorySecureStorage.legacyCookieKey] = 'session=legacy';
         final requests = <RequestOptions>[];
         final client = MissavClient(
           dio: Dio()

@@ -13,14 +13,21 @@ final updateServiceProvider = Provider<UpdateService>((ref) {
   return UpdateService();
 });
 
-/// Provider for update information
-final updateInfoProvider = StateProvider<UpdateInfo?>((ref) => null);
+final updateInfoProvider = Provider<UpdateInfo?>(
+  (ref) => ref.watch(
+    updateCheckControllerProvider.select((state) => state.updateInfo),
+  ),
+);
 
-/// Provider to track if red dot should be shown (only when not notified yet)
-final showUpdateRedDotProvider = StateProvider<bool>((ref) => false);
+final showUpdateRedDotProvider = Provider<bool>(
+  (ref) => ref.watch(
+    updateCheckControllerProvider.select((state) => state.showRedDot),
+  ),
+);
 
-/// Provider to track if there's a new version available (regardless of notification status)
-final hasNewVersionProvider = StateProvider<bool>((ref) => false);
+final hasNewVersionProvider = Provider<bool>(
+  (ref) => ref.watch(updateInfoProvider) != null,
+);
 
 enum UpdateCheckOutcome { available, upToDate, noBetaRelease, failed, stale }
 
@@ -31,80 +38,111 @@ class UpdateCheckResult {
   final UpdateInfo? updateInfo;
 }
 
-enum UpdateCheckState {
-  idle,
-  automatic,
-  manual;
+enum _UpdateCheckPhase { idle, automatic, manual, savingChannel }
 
-  bool get isChecking => this != idle;
-  bool get isCheckingManually => this == manual;
+class UpdateCheckState {
+  const UpdateCheckState._({
+    this._phase = _UpdateCheckPhase.idle,
+    this.selectedChannel,
+    this.updateInfo,
+    this.showRedDot = false,
+  });
+
+  final _UpdateCheckPhase _phase;
+  final UpdateChannel? selectedChannel;
+  final UpdateInfo? updateInfo;
+  final bool showRedDot;
+
+  bool get isChecking =>
+      _phase == _UpdateCheckPhase.automatic || isCheckingManually;
+  bool get isCheckingManually => _phase == _UpdateCheckPhase.manual;
+
+  UpdateCheckState _copyWith({
+    _UpdateCheckPhase? phase,
+    UpdateChannel? selectedChannel,
+    bool? showRedDot,
+  }) => UpdateCheckState._(
+    phase: phase ?? _phase,
+    selectedChannel: selectedChannel ?? this.selectedChannel,
+    updateInfo: updateInfo,
+    showRedDot: showRedDot ?? this.showRedDot,
+  );
 }
 
-/// Coordinates update checks and owns all writes to the app-wide update state.
 class UpdateCheckController extends StateNotifier<UpdateCheckState> {
-  UpdateCheckController(this._updateService, this._ref)
-    : super(UpdateCheckState.idle);
+  UpdateCheckController(this._updateService, this._resetDownload)
+    : super(const UpdateCheckState._());
 
   final UpdateService _updateService;
-  final Ref _ref;
+  final void Function() _resetDownload;
 
-  int _requestId = 0;
-  int _selectionId = 0;
-  UpdateChannel? _activeChannel;
-  UpdateChannel? _selectedChannel;
-  bool _channelSelectionPending = false;
-  int? _readRequestId;
+  int _operation = 0;
+  bool _checkMarkedRead = false;
+  bool _skipCheckAfterSave = false;
 
-  UpdateChannel? get selectedChannel => _selectedChannel;
+  Future<UpdateChannel> loadSelectedChannel({String? currentVersion}) async {
+    final current = mounted ? state.selectedChannel : null;
+    if (current != null) return current;
+    final saved = await _updateService.getUpdateChannel(
+      currentVersion: currentVersion,
+    );
+    if (!mounted) return saved;
+    if (state.selectedChannel case final channel?) return channel;
+    if (state._phase != _UpdateCheckPhase.savingChannel) {
+      state = state._copyWith(selectedChannel: saved);
+    }
+    return saved;
+  }
 
   Future<UpdateCheckResult> checkForUpdates({
     bool force = false,
     bool autoCheck = false,
-    UpdateChannel? channel,
   }) async {
     if (!mounted ||
-        (autoCheck && (state.isCheckingManually || _channelSelectionPending))) {
+        state._phase == _UpdateCheckPhase.savingChannel ||
+        (autoCheck && state.isCheckingManually)) {
       return const UpdateCheckResult(UpdateCheckOutcome.stale);
     }
-    final requestId = ++_requestId;
-    _activeChannel = channel;
-    state = autoCheck ? UpdateCheckState.automatic : UpdateCheckState.manual;
-
-    var channelRevision = _updateService.channelRevision;
+    final operation = ++_operation;
+    _checkMarkedRead = false;
+    state = state._copyWith(
+      phase: autoCheck ? _UpdateCheckPhase.automatic : _UpdateCheckPhase.manual,
+    );
     try {
-      final selectedChannel =
-          channel ?? await _updateService.getUpdateChannel();
-      if (!_isCurrent(requestId, channelRevision)) {
+      final channel = await loadSelectedChannel();
+      if (!_isCurrent(operation)) {
         return const UpdateCheckResult(UpdateCheckOutcome.stale);
       }
-      if (_selectedChannel != null && selectedChannel != _selectedChannel) {
-        return const UpdateCheckResult(UpdateCheckOutcome.stale);
-      }
-      _selectedChannel ??= selectedChannel;
-      _activeChannel = selectedChannel;
-      channelRevision = _updateService.channelRevision;
 
       final updateInfo = await _updateService.checkForUpdates(
         force: force,
-        channel: selectedChannel,
+        channel: channel,
       );
-      if (!_isCurrent(requestId, channelRevision)) {
+      if (!_isCurrent(operation)) {
         return const UpdateCheckResult(UpdateCheckOutcome.stale);
       }
 
       final available = updateInfo?.hasNewVersion == true;
-      final shouldShowRedDot = autoCheck && available
-          ? await _updateService.shouldShowRedDot(channel: selectedChannel)
-          : false;
-      if (!_isCurrent(requestId, channelRevision)) {
+      final showRedDot =
+          autoCheck &&
+          available &&
+          await _updateService.shouldShowRedDot(channel: channel);
+      if (!_isCurrent(operation)) {
         return const UpdateCheckResult(UpdateCheckOutcome.stale);
       }
 
-      final alreadyRead = _readRequestId == requestId;
-      _publish(updateInfo, available, shouldShowRedDot && !alreadyRead);
-      if (available && (!autoCheck || alreadyRead)) {
-        await _markAsNotified(selectedChannel);
-        if (!_isCurrent(requestId, channelRevision)) {
+      state = UpdateCheckState._(
+        phase: state._phase,
+        selectedChannel: channel,
+        updateInfo: available ? updateInfo : null,
+        showRedDot: showRedDot && !_checkMarkedRead,
+      );
+      if (!_isCurrent(operation)) {
+        return const UpdateCheckResult(UpdateCheckOutcome.stale);
+      }
+      if (available && (!autoCheck || _checkMarkedRead)) {
+        await _markAsNotified(channel);
+        if (!_isCurrent(operation)) {
           return const UpdateCheckResult(UpdateCheckOutcome.stale);
         }
       }
@@ -113,99 +151,88 @@ class UpdateCheckController extends StateNotifier<UpdateCheckState> {
         return UpdateCheckResult(UpdateCheckOutcome.available, updateInfo);
       }
       return UpdateCheckResult(
-        selectedChannel == UpdateChannel.beta && updateInfo == null
+        channel == UpdateChannel.beta && updateInfo == null
             ? UpdateCheckOutcome.noBetaRelease
             : UpdateCheckOutcome.upToDate,
       );
     } catch (_) {
-      if (!_isCurrent(requestId, channelRevision)) {
-        return const UpdateCheckResult(UpdateCheckOutcome.stale);
-      }
-      return const UpdateCheckResult(UpdateCheckOutcome.failed);
+      return UpdateCheckResult(
+        _isCurrent(operation)
+            ? UpdateCheckOutcome.failed
+            : UpdateCheckOutcome.stale,
+      );
     } finally {
-      if (_isCurrent(requestId, channelRevision)) {
-        state = UpdateCheckState.idle;
-        _activeChannel = null;
-        if (_readRequestId == requestId) _readRequestId = null;
+      if (_isCurrent(operation)) {
+        state = state._copyWith(phase: _UpdateCheckPhase.idle);
       }
     }
   }
 
-  Future<UpdateCheckResult> selectUpdateChannel(
-    UpdateChannel channel, {
-    void Function()? onSaved,
-  }) async {
-    final selectionId = ++_selectionId;
-    final previousChannel = _selectedChannel;
-    ++_requestId;
-    _readRequestId = null;
-    _selectedChannel = channel;
-    _channelSelectionPending = true;
-    state = UpdateCheckState.idle;
-    _publish(null, false, false);
-    _ref.read(updateControllerProvider.notifier).reset();
+  Future<UpdateCheckResult> selectUpdateChannel(UpdateChannel channel) async {
+    if (!mounted) return const UpdateCheckResult(UpdateCheckOutcome.stale);
+    final operation = ++_operation;
+    _skipCheckAfterSave = false;
+    state = UpdateCheckState._(
+      phase: _UpdateCheckPhase.savingChannel,
+      selectedChannel: state.selectedChannel,
+    );
+    _resetDownload();
 
     try {
       await _updateService.setUpdateChannel(channel);
     } catch (_) {
-      if (!mounted) return const UpdateCheckResult(UpdateCheckOutcome.stale);
-      final isCurrentSelection = selectionId == _selectionId;
-      final wasCancelled =
-          !_channelSelectionPending && _selectedChannel == channel;
-      if (!isCurrentSelection && !wasCancelled) {
+      if (!_isCurrent(operation)) {
         return const UpdateCheckResult(UpdateCheckOutcome.stale);
       }
-      _selectedChannel = previousChannel;
-      _channelSelectionPending = false;
-      return isCurrentSelection
-          ? const UpdateCheckResult(UpdateCheckOutcome.failed)
-          : const UpdateCheckResult(UpdateCheckOutcome.stale);
+      UpdateChannel? savedChannel;
+      try {
+        savedChannel = await _updateService.getUpdateChannel();
+      } catch (_) {}
+      if (!_isCurrent(operation)) {
+        return const UpdateCheckResult(UpdateCheckOutcome.stale);
+      }
+      final skipCheck = _skipCheckAfterSave;
+      state = state._copyWith(
+        phase: _UpdateCheckPhase.idle,
+        selectedChannel: savedChannel,
+      );
+      return UpdateCheckResult(
+        skipCheck ? UpdateCheckOutcome.stale : UpdateCheckOutcome.failed,
+      );
     }
-    if (!mounted || selectionId != _selectionId) {
+    if (!_isCurrent(operation)) {
       return const UpdateCheckResult(UpdateCheckOutcome.stale);
     }
-    _channelSelectionPending = false;
-    onSaved?.call();
-    return checkForUpdates(force: true, channel: channel);
+    final skipCheck = _skipCheckAfterSave;
+    state = state._copyWith(
+      phase: _UpdateCheckPhase.idle,
+      selectedChannel: channel,
+    );
+    if (skipCheck) return const UpdateCheckResult(UpdateCheckOutcome.stale);
+    return checkForUpdates(force: true);
   }
 
   void cancelManualCheck() {
     if (!mounted) return;
-    if (_channelSelectionPending) {
-      ++_selectionId;
-      _channelSelectionPending = false;
-    }
-    if (state.isCheckingManually) {
-      final cancelledRequest = ++_requestId;
-      _activeChannel = null;
-      _readRequestId = null;
+    if (state._phase == _UpdateCheckPhase.savingChannel) {
+      _skipCheckAfterSave = true;
+    } else if (state.isCheckingManually) {
+      final cancellation = ++_operation;
       scheduleMicrotask(() {
-        if (mounted && _requestId == cancelledRequest) {
-          state = UpdateCheckState.idle;
+        if (_isCurrent(cancellation)) {
+          state = state._copyWith(phase: _UpdateCheckPhase.idle);
         }
       });
     }
   }
 
   void markUpdatesRead() {
-    _setRedDot(false);
+    if (state.showRedDot) state = state._copyWith(showRedDot: false);
     if (state.isChecking) {
-      _readRequestId = _requestId;
-      return;
+      _checkMarkedRead = true;
+    } else if (state._phase != _UpdateCheckPhase.savingChannel) {
+      unawaited(_markAsNotified(state.selectedChannel));
     }
-    unawaited(_markAsNotified(_activeChannel));
-  }
-
-  void _publish(UpdateInfo? updateInfo, bool hasNewVersion, bool showRedDot) {
-    _ref.read(updateInfoProvider.notifier).state = hasNewVersion
-        ? updateInfo
-        : null;
-    _ref.read(hasNewVersionProvider.notifier).state = hasNewVersion;
-    _setRedDot(showRedDot);
-  }
-
-  void _setRedDot(bool visible) {
-    _ref.read(showUpdateRedDotProvider.notifier).state = visible;
   }
 
   Future<void> _markAsNotified(UpdateChannel? channel) async {
@@ -216,10 +243,7 @@ class UpdateCheckController extends StateNotifier<UpdateCheckState> {
     }
   }
 
-  bool _isCurrent(int requestId, int channelRevision) =>
-      mounted &&
-      requestId == _requestId &&
-      channelRevision == _updateService.channelRevision;
+  bool _isCurrent(int operation) => mounted && operation == _operation;
 }
 
 /// Status of update download and installation
@@ -393,5 +417,8 @@ final updateControllerProvider =
 final updateCheckControllerProvider =
     StateNotifierProvider<UpdateCheckController, UpdateCheckState>((ref) {
       final updateService = ref.watch(updateServiceProvider);
-      return UpdateCheckController(updateService, ref);
+      return UpdateCheckController(
+        updateService,
+        () => ref.read(updateControllerProvider.notifier).reset(),
+      );
     });

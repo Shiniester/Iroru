@@ -98,128 +98,99 @@ void main() {
     }
   }
 
-  for (final loginStatus in [200, 401]) {
-    test(
-      'login keeps the verified browser available for account pages (status=$loginStatus)',
-      () async {
-        final oldPlatform = WebViewPlatform.instance;
-        WebViewPlatform.instance = _FakeWebViewPlatform(Future.value(const []));
-        addTearDown(() {
-          if (oldPlatform != null) WebViewPlatform.instance = oldPlatform;
-        });
-        final controller = WebViewController();
-        final storage = _MemorySecureStorage();
-        final client = MissavClient(secureStorage: storage);
-        addTearDown(client.dispose);
-        late final MissavBrowserAdapter adapter;
-        late final int verifiedGeneration;
-        void ensureCurrent() => ensureMissavBrowserConnectionCurrent(
-          0,
-          null,
-          client: client,
-          clientGeneration: verifiedGeneration,
-          browserAdapter: adapter,
-        );
-        adapter = MissavBrowserAdapter(
-          runJavaScript: (script) async {
-            final match = RegExp(r'const request = (.*);').firstMatch(script)!;
-            final request = jsonDecode(match.group(1)!) as Map;
-            adapter.receiveMessage({
-              'id': request['id'],
-              'nonce': request['nonce'],
-              'origin': MissavClient.origin,
-              'status': loginStatus,
-              'url': request['url'],
-              'headers': {'content-type': 'application/json'},
-              'body': loginStatus == 200 ? '{"user":{"name":"viewer"}}' : '{}',
-            });
-          },
-          currentUrl: () => missavMobileSourceUrl(controller),
-          navigateDocument: (uri, cancelled) => navigateMissavDocument(
-            uri,
-            cancelled,
-            navigate: (signal) => waitForMissavMobilePage(
-              controller,
-              uri.toString(),
-              cancelSignal: signal,
-              ensureActive: () {},
-            ),
-            read: (_) async => {
-              'url': uri.toString(),
-              'html':
-                  '<html><head><title>Catalog</title></head>'
-                  '<body><main></main></body></html>',
-            },
-            stop: () => controller.runJavaScript('window.stop();'),
-            releaseDocument: (_) => parkMissavMobileBrowser(
-              controller,
-              ensureActive: ensureCurrent,
-            ),
-          ),
-          disposeBrowser: () async {},
-          readCookieHeader: () async => 'session=login',
-        );
-        await client.importVerifiedSession(
-          cookieHeader: 'session=verified',
-          userAgent: 'Test browser',
-        );
-        client.useVerifiedBrowserTransport(adapter);
-        verifiedGeneration = client.sessionGeneration;
-        expect((await client.browse(client.homeUrl)).url, client.homeUrl);
-        final writesBeforeLogin = storage.writeCalls;
-
-        final login = client.login(
-          email: 'viewer@example.test',
-          password: 'sample',
-        );
-        if (loginStatus == 200) {
-          await login;
-          expect(storage.writeCalls, greaterThan(writesBeforeLogin));
-        } else {
-          await expectLater(
-            login,
-            throwsA(isA<MissavAuthenticationException>()),
-          );
-          expect(storage.writeCalls, writesBeforeLogin);
-        }
-        expect(adapter.isClosed, isFalse);
-        final page = await client.browse(
-          loginStatus == 200 ? client.collectionUrl('history') : client.homeUrl,
-        );
-        expect(page.title, 'Catalog');
-        expect(await controller.currentUrl(), 'about:blank');
-        expect(client.sessionGeneration, greaterThan(verifiedGeneration));
-
-        expect(
-          () => ensureMissavBrowserConnectionCurrent(
-            0,
-            null,
-            client: client,
-            clientGeneration: verifiedGeneration,
-          ),
-          throwsA(isA<StateError>()),
-        );
-        expect(
-          () => ensureMissavBrowserConnectionCurrent(
-            -1,
-            null,
-            browserAdapter: adapter,
-          ),
-          throwsA(isA<StateError>()),
-        );
-        expect(
-          () => ensureMissavBrowserConnectionCurrent(
-            0,
-            Completer<void>()..complete(),
-            browserAdapter: adapter,
-          ),
-          throwsA(isA<StateError>()),
-        );
-        client.restoreNativeTransport();
-        expect(ensureCurrent, throwsA(isA<StateError>()));
-      },
+  test('web login retains the browser for account pages', () async {
+    final oldPlatform = WebViewPlatform.instance;
+    WebViewPlatform.instance = _FakeWebViewPlatform(Future.value(const []));
+    addTearDown(() {
+      if (oldPlatform != null) WebViewPlatform.instance = oldPlatform;
+    });
+    final controller = WebViewController();
+    final storage = _MemorySecureStorage();
+    final client = MissavClient(secureStorage: storage);
+    addTearDown(client.dispose);
+    late final MissavBrowserAdapter adapter;
+    late final int committedGeneration;
+    void ensureCurrent() => ensureMissavBrowserConnectionCurrent(
+      0,
+      null,
+      client: client,
+      clientGeneration: committedGeneration,
+      browserAdapter: adapter,
     );
-  }
+    adapter = MissavBrowserAdapter(
+      runJavaScript: (_) async {},
+      currentUrl: () => missavMobileSourceUrl(controller),
+      navigateDocument: (uri, cancelled) => navigateMissavDocument(
+        uri,
+        cancelled,
+        navigate: (signal) => waitForMissavMobilePage(
+          controller,
+          uri.toString(),
+          cancelSignal: signal,
+          ensureActive: () {},
+        ),
+        read: (_) async => {
+          'url': uri.toString(),
+          'html':
+              '<html><head><title>Catalog</title></head>'
+              '<body><main></main></body></html>',
+        },
+        stop: () => controller.runJavaScript('window.stop();'),
+        releaseDocument: (_) => parkMissavMobileBrowser(
+          controller,
+          ensureActive: ensureCurrent,
+        ),
+      ),
+      disposeBrowser: () async {},
+    );
+    await client.initialize();
+    final originalGeneration = client.sessionGeneration;
+    await client.commitBrowserLogin(
+      adapter,
+      cookieHeader: 'session=verified',
+      userAgent: 'Test browser',
+      user: {'name': 'viewer'},
+      expectedGeneration: originalGeneration,
+      ensureCurrent: () {},
+      mediaRoute: (uri) => uri,
+      resetMedia: () async {},
+    );
+    committedGeneration = client.sessionGeneration;
+    expect(storage.cookie, 'session=verified');
+    expect(adapter.isClosed, isFalse);
+    final page = await client.browse(client.collectionUrl('history'));
+    expect(page.title, 'Catalog');
+    expect(await controller.currentUrl(), 'about:blank');
+    expect(committedGeneration, greaterThan(originalGeneration));
+
+    expect(
+      () => ensureMissavBrowserConnectionCurrent(
+        0,
+        null,
+        client: client,
+        clientGeneration: originalGeneration,
+      ),
+      throwsA(isA<StateError>()),
+    );
+    expect(
+      () => ensureMissavBrowserConnectionCurrent(
+        -1,
+        null,
+        browserAdapter: adapter,
+      ),
+      throwsA(isA<StateError>()),
+    );
+    expect(
+      () => ensureMissavBrowserConnectionCurrent(
+        0,
+        Completer<void>()..complete(),
+        browserAdapter: adapter,
+      ),
+      throwsA(isA<StateError>()),
+    );
+    client.restoreNativeTransport();
+    expect(ensureCurrent, throwsA(isA<StateError>()));
+  });
 
   test(
     'idle mobile bridge unloads the website without another network navigation',
@@ -509,49 +480,37 @@ void main() {
       () async {
         final client = MissavClient(secureStorage: _MemorySecureStorage());
         addTearDown(client.dispose);
-        MissavBrowserAdapter buildAdapter() {
-          late final MissavBrowserAdapter adapter;
-          adapter = MissavBrowserAdapter(
-            runJavaScript: (script) async {
-              final match = RegExp(
-                r'const request = (.*);',
-              ).firstMatch(script)!;
-              final request = jsonDecode(match.group(1)!) as Map;
-              adapter.receiveMessage({
-                'id': request['id'],
-                'nonce': request['nonce'],
-                'origin': MissavClient.origin,
-                'status': 200,
-                'url': request['url'],
-                'headers': {'content-type': 'application/json'},
-                'body': '{"user":{"name":"viewer"}}',
-              });
+        final adapter = MissavBrowserAdapter(
+          runJavaScript: (_) async {},
+          currentUrl: () async => 'https://missav.ai/cn',
+          navigateDocument: (uri, cancelled) => navigateMissavDocument(
+            uri,
+            cancelled,
+            navigate: (_) async {},
+            read: (_) async => {
+              'url': uri.toString(),
+              'html': challenge
+                  ? '<html><title>Just a moment...</title></html>'
+                  : '<html><body><main></main></body></html>',
+              'responseStatus': status,
             },
-            currentUrl: () async => 'https://missav.ai/cn',
-            navigateDocument: (uri, cancelled) => navigateMissavDocument(
-              uri,
-              cancelled,
-              navigate: (_) async {},
-              read: (_) async => {
-                'url': uri.toString(),
-                'html': challenge
-                    ? '<html><title>Just a moment...</title></html>'
-                    : '<html><body><main></main></body></html>',
-                'responseStatus': status,
-              },
-              stop: () async {},
-            ),
-            disposeBrowser: () async {},
-            readCookieHeader: () async => 'session=viewer',
-          );
-          return adapter;
-        }
-
-        client.useVerifiedBrowserTransport(buildAdapter());
-        await client.login(email: 'viewer@example.test', password: 'sample');
+            stop: () async {},
+          ),
+          disposeBrowser: () async {},
+        );
+        await client.initialize();
+        await client.commitBrowserLogin(
+          adapter,
+          cookieHeader: 'session=viewer',
+          userAgent: 'Test browser',
+          user: {'name': 'viewer'},
+          expectedGeneration: client.sessionGeneration,
+          ensureCurrent: () {},
+          mediaRoute: (uri) => uri,
+          resetMedia: () async {},
+        );
         expect(client.isLoggedIn, isTrue);
 
-        client.useVerifiedBrowserTransport(buildAdapter());
         final collection = client.browse(client.collectionUrl('favorites'));
         if (status != null && status >= 400) {
           await expectLater(
@@ -2024,6 +1983,7 @@ void main() {
         expect(client.isLoggedIn, isTrue);
         expect(client.homeUrl, 'https://www.missav9.net/cn');
         expect(storage.cookie, 'session=canonical');
+        expect(storage.writeCalls, 1);
         client.restoreNativeTransport();
         await tester.pumpAndSettle();
         expect(find.byType(WebViewWidget), findsNothing);
@@ -2853,7 +2813,10 @@ class _MemorySecureStorage implements FlutterSecureStorage {
   PlatformException? writeError;
   final values = <String, String>{};
 
-  String? get cookie => values['iroru.missav_session_cookie'];
+  String? get cookie {
+    final record = values['iroru.missav_verified_session'];
+    return record == null ? null : jsonDecode(record)['cookie'] as String;
+  }
 
   @override
   dynamic noSuchMethod(Invocation invocation) {

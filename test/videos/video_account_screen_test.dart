@@ -167,7 +167,7 @@ void main() {
     final client = _TestMissavClient(savedSession: true)
       ..confirmAccount('previous-viewer')
       ..restoreAccountError = const MissavVerificationRequiredException(
-        sourceUrl: 'https://missav.ai/en/api/login',
+        sourceUrl: 'https://missav.ai/en/saved',
       );
     final s = await S.delegate.load(const Locale('en'));
     await tester.pumpWidget(_app(client));
@@ -231,8 +231,10 @@ void main() {
     testWidgets('recovers a blocked saved account (details: $fromDetails)', (
       tester,
     ) async {
-      const challengeUrl = 'https://missav.ai/en/api/login';
-      const challenge = MissavVerificationRequiredException(
+      final challengeUrl = fromDetails
+          ? 'https://missav.ai/en/example-video'
+          : 'https://missav.ai/en/saved';
+      final challenge = MissavVerificationRequiredException(
         sourceUrl: challengeUrl,
       );
       final client = _TestMissavClient(savedSession: true)
@@ -289,7 +291,7 @@ void main() {
 
     final client = _TestMissavClient(savedSession: true)
       ..restoreAccountError = const MissavAccessDeniedException(
-        sourceUrl: 'https://unapproved.example.test/en/api/login',
+        sourceUrl: 'https://unapproved.example.test/en/saved',
       );
     final s = await S.delegate.load(const Locale('en'));
     await tester.pumpWidget(_app(client));
@@ -421,11 +423,6 @@ class _TestMissavClient extends MissavClient {
     _loggedIn = false;
     _name = null;
     notifyListeners();
-  }
-
-  @override
-  Future<void> login({required String email, required String password}) async {
-    fail('The account screen must use web login.');
   }
 
   void confirmAccount(String name) {

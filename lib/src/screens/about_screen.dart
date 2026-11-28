@@ -31,7 +31,6 @@ class _AboutScreenState extends ConsumerState<AboutScreen> {
   );
   late final Future<_AboutData> _aboutFuture;
   late final UpdateCheckController _updateCheckController;
-  UpdateChannel? _selectedUpdateChannel;
 
   @override
   void initState() {
@@ -53,7 +52,6 @@ class _AboutScreenState extends ConsumerState<AboutScreen> {
   }
 
   Future<_AboutData> _loadAboutData() async {
-    final updateService = ref.read(updateServiceProvider);
     var version = 'Unknown';
     var buildNumber = '';
     try {
@@ -74,10 +72,9 @@ class _AboutScreenState extends ConsumerState<AboutScreen> {
       debugPrint(stackTrace.toString());
     }
 
-    final updateChannel = await updateService.getUpdateChannel(
+    final updateChannel = await _updateCheckController.loadSelectedChannel(
       currentVersion: version,
     );
-    _selectedUpdateChannel = updateChannel;
 
     return _AboutData(
       version: version,
@@ -133,11 +130,11 @@ class _AboutScreenState extends ConsumerState<AboutScreen> {
           final primaryColor = Theme.of(context).colorScheme.primary;
           final isAndroid =
               !kIsWeb && Theme.of(context).platform == TargetPlatform.android;
-          final updateChannel = _selectedUpdateChannel ?? data.updateChannel;
-          final updateInfo = ref.watch(updateInfoProvider);
-          final isCheckingUpdate = ref
-              .watch(updateCheckControllerProvider)
-              .isCheckingManually;
+          final updateCheck = ref.watch(updateCheckControllerProvider);
+          final updateChannel =
+              updateCheck.selectedChannel ?? data.updateChannel;
+          final updateInfo = updateCheck.updateInfo;
+          final isCheckingUpdate = updateCheck.isCheckingManually;
           final updateState = ref.watch(updateControllerProvider);
 
           return ListView(
@@ -159,7 +156,7 @@ class _AboutScreenState extends ConsumerState<AboutScreen> {
               ),
               const SizedBox(height: 16),
               // Update check card - shown at top if update available
-              if (updateInfo != null && updateInfo.hasNewVersion)
+              if (updateInfo != null)
                 SettingsSectionCard(
                   color: Theme.of(context).colorScheme.secondaryContainer,
                   child: ListTile(
@@ -364,10 +361,7 @@ class _AboutScreenState extends ConsumerState<AboutScreen> {
   }
 
   Future<void> _manualCheckUpdate() async {
-    final result = await _updateCheckController.checkForUpdates(
-      force: true,
-      channel: _selectedUpdateChannel,
-    );
+    final result = await _updateCheckController.checkForUpdates(force: true);
     if (!mounted) return;
     _showUpdateCheckResult(result);
   }
@@ -439,12 +433,7 @@ class _AboutScreenState extends ConsumerState<AboutScreen> {
     );
 
     if (channel == null || channel == selectedChannel || !mounted) return;
-    final result = await _updateCheckController.selectUpdateChannel(
-      channel,
-      onSaved: () {
-        if (mounted) setState(() => _selectedUpdateChannel = channel);
-      },
-    );
+    final result = await _updateCheckController.selectUpdateChannel(channel);
     if (!mounted) return;
     _showUpdateCheckResult(result);
   }

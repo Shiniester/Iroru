@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' as ui;
 
@@ -4716,9 +4715,7 @@ void main() {
           ),
         ),
       );
-    final loginUrls = <Object?>[];
-    late final MissavBrowserAdapter browser;
-    browser = MissavBrowserAdapter(
+    final browser = MissavBrowserAdapter(
       currentUrl: () async => '${MissavClient.origin}/en',
       navigateDocument: (uri, _) async => switch (uri.path) {
         '/en' || '/en/release' => '<main></main>',
@@ -4729,21 +4726,7 @@ void main() {
           '<main><h1>Detail from account host</h1></main>',
         _ => fail('Unexpected account page ${uri.path}'),
       },
-      runJavaScript: (script) async {
-        final match = RegExp(r'const request = (.*);').firstMatch(script)!;
-        final request = jsonDecode(match.group(1)!) as Map;
-        loginUrls.add(request['url']);
-        browser.receiveMessage({
-          'id': request['id'],
-          'nonce': request['nonce'],
-          'origin': MissavClient.origin,
-          'status': 200,
-          'url': request['url'],
-          'headers': {'content-type': 'application/json'},
-          'body': '{"user":{"name":"Signed-in viewer"}}',
-        });
-      },
-      readCookieHeader: () async => 'XSRF-TOKEN=token; session=signed-in',
+      runJavaScript: (_) async {},
       disposeBrowser: () async {},
     );
     final client = MissavClient(
@@ -4754,26 +4737,18 @@ void main() {
     );
     addTearDown(client.dispose);
     final library = await _testLibrary();
-    final signIn = () async {
-      await client.importVerifiedSession(
-        cookieHeader: 'XSRF-TOKEN=token; session=verified',
-        userAgent: 'Test browser',
-      );
-      client.useVerifiedBrowserTransport(browser);
-      await client.login(email: 'viewer@example.test', password: 'password');
-    }();
-    Object? signInError;
-    unawaited(
-      signIn.onError((error, _) {
-        signInError = error;
-      }),
+    await client.initialize();
+    await client.commitBrowserLogin(
+      browser,
+      cookieHeader: 'session=signed-in',
+      userAgent: 'Test browser',
+      user: {'name': 'Signed-in viewer'},
+      expectedGeneration: client.sessionGeneration,
+      ensureCurrent: () {},
+      mediaRoute: (uri) => uri,
+      resetMedia: () async {},
     );
-    for (var frame = 0; frame < 20 && !client.isLoggedIn; frame++) {
-      await tester.pump(const Duration(milliseconds: 16));
-    }
-    expect(client.isLoggedIn, isTrue, reason: signInError?.toString());
-    await signIn;
-    expect(loginUrls, ['${MissavClient.origin}/en/api/login']);
+    expect(client.isLoggedIn, isTrue);
 
     final downloads = _TestVideoDownloads(client: client, library: library);
     await tester.pumpWidget(

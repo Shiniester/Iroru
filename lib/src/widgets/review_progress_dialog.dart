@@ -218,8 +218,4 @@ class ReviewProgressDialog {
         return Icons.bookmark;
     }
   }
-
-  /// @deprecated 使用 getProgressLabel 替代
-  static String getLabelForProgress(String? value, BuildContext context) =>
-      getProgressLabel(value, context);
 }

@@ -81,7 +81,7 @@ class MissavClient extends ChangeNotifier implements VideoSourceClient {
     for (final mirror in missavMirrors) missavMirrorDomain(mirror.host),
   };
   static const _officialHosts = missavOfficialHosts;
-  static const _cookieKey = 'iroru.missav_session_cookie';
+  static const _legacyCookieKey = 'iroru.missav_session_cookie';
   static const _sessionRecordKey = 'iroru.missav_verified_session';
   static String get _defaultUserAgent {
     if (Platform.isAndroid) {
@@ -1803,141 +1803,6 @@ class MissavClient extends ChangeNotifier implements VideoSourceClient {
     return details;
   }
 
-  Future<void> login({required String email, required String password}) async {
-    await _prepareOnlineAccess();
-    final generation = _advanceSessionGeneration();
-    _confirmedGuest = false;
-    final uri = Uri.parse('$origin/en/api/login');
-    final pageUri = Uri.parse('$origin/en');
-    final login = _MissavLoginCookies(_cookies);
-    if (_resetMedia case final resetMedia?) {
-      await resetMedia();
-      _checkGeneration(generation, uri);
-    }
-
-    Future<Response<dynamic>> sendLogin() => _request(
-      uri,
-      method: 'POST',
-      data: {'email': email, 'password': password, 'remember': true},
-      generation: generation,
-      login: login,
-    );
-
-    try {
-      if (_cookieValue(login.cookies.header, 'XSRF-TOKEN') == null) {
-        await _request(
-          pageUri,
-          generation: generation,
-          direct: true,
-          login: login,
-        );
-      }
-      late Response<dynamic> response;
-      try {
-        response = await sendLogin();
-      } on MissavException catch (error) {
-        if (!error.message.contains('HTTP 419')) rethrow;
-        await _request(
-          pageUri,
-          generation: generation,
-          direct: true,
-          login: login,
-        );
-        response = await sendLogin();
-      }
-      if (generation != _sessionGeneration) {
-        throw const MissavException('MissAV account changed during login.');
-      }
-
-      final raw = response.data;
-      final text = raw is String ? raw : jsonEncode(raw);
-      Object? decoded;
-      if (raw is Map) {
-        decoded = raw;
-      } else {
-        try {
-          decoded = jsonDecode(text);
-        } on FormatException {
-          // The source may return HTML after a redirect.
-        }
-      }
-      Map<String, dynamic>? user;
-      if (decoded is Map && decoded['user'] is Map) {
-        user = Map<String, dynamic>.from(decoded['user'] as Map);
-      }
-      final sourceMessage = decoded is Map ? decoded['message'] : null;
-      if (user == null &&
-          sourceMessage is String &&
-          sourceMessage.trim().isNotEmpty) {
-        throw MissavAuthenticationException(
-          message: sourceMessage.trim(),
-          sourceUrl: uri.toString(),
-        );
-      }
-      user ??= readAccountFromMarkup(text, uri);
-      if (user == null) {
-        final homeResponse = await _request(
-          pageUri,
-          generation: generation,
-          direct: true,
-          login: login,
-        );
-        final homeText = homeResponse.data is String
-            ? homeResponse.data as String
-            : '';
-        user = readAccountFromMarkup(homeText, pageUri);
-      }
-      if (user == null) {
-        throw MissavException(
-          'MissAV returned an invalid login response.',
-          sourceUrl: uri.toString(),
-        );
-      }
-      final browser = _browserAdapter;
-      if (browser is MissavBrowserAdapter) {
-        try {
-          final cookie = await browser.readCookieHeader?.call();
-          if (cookie != null && cookie.isNotEmpty) {
-            _checkGeneration(generation, uri);
-            _validateHeaderValue(cookie, 'cookieHeader');
-            login.cookies = login.cookies.withBrowserHeader(cookie);
-          }
-        } catch (_) {}
-      }
-      _checkGeneration(generation, uri);
-      await _writeSession(generation, () async {
-        if (login.cookies.header != null || _cookies.header != null) {
-          await _persistSession(
-            generation,
-            cookies: login.cookies,
-            userAgent: _userAgent,
-          );
-        }
-        _checkGeneration(generation, uri);
-        _cookies = login.cookies;
-      });
-      _checkGeneration(generation, uri);
-      _accountName = _accountNameFrom(user) ?? email;
-      _useBrowserForContent = false;
-      _setAccountState(loggedIn: true, notify: false);
-      _resetContentHost();
-      notifyListeners();
-    } on MissavException {
-      rethrow;
-    } on DioException catch (error) {
-      throw MissavException(
-        'MissAV login failed (${error.response?.statusCode ?? error.type.name}).',
-        sourceUrl: uri.toString(),
-        cause: error,
-      );
-    } on FormatException {
-      throw MissavException(
-        'MissAV returned an invalid login response.',
-        sourceUrl: uri.toString(),
-      );
-    }
-  }
-
   Future<void> logout() async {
     await initialize();
     restoreNativeTransport();
@@ -2006,8 +1871,6 @@ class MissavClient extends ChangeNotifier implements VideoSourceClient {
       final previousUserAgent = _userAgent;
       var savedRecord = false;
       try {
-        await _secureStorage.write(key: _cookieKey, value: cookie);
-        ensureCurrent();
         await _writeSessionRecord(cookies, cookie, userAgent);
         savedRecord = true;
         ensureCurrent();
@@ -2023,11 +1886,6 @@ class MissavClient extends ChangeNotifier implements VideoSourceClient {
               previousUserAgent,
             );
           }
-        }
-        if (previousCookie == null) {
-          await _secureStorage.delete(key: _cookieKey);
-        } else {
-          await _secureStorage.write(key: _cookieKey, value: previousCookie);
         }
         rethrow;
       }
@@ -2286,16 +2144,14 @@ class MissavClient extends ChangeNotifier implements VideoSourceClient {
     Object? data,
     int? generation,
     CancelToken? cancelToken,
-    bool direct = false,
     bool isContentPage = false,
     bool allowNotFound = false,
-    _MissavLoginCookies? login,
   }) async {
     if (generation == null) await _prepareOnlineAccess();
     final requestGeneration = generation ?? _sessionGeneration;
     final requestCancelToken = cancelToken ?? _sessionCancelToken;
     final isApi = uri.pathSegments.contains('api');
-    var requestUri = isApi || direct || isContentPage
+    var requestUri = isApi || isContentPage
         ? _sourceUri(uri.toString())
         : _remapSource(_sourceUri(uri.toString()));
     var requestMethod = method;
@@ -2316,9 +2172,7 @@ class MissavClient extends ChangeNotifier implements VideoSourceClient {
         headers['Referer'] = '${requestUri.origin}/';
         headers['Accept-Language'] = 'en-US,en;q=0.9';
         headers['Cache-Control'] = 'no-cache';
-        final cookie = requestUri.origin == origin
-            ? (login?.cookies ?? _cookies).header
-            : null;
+        final cookie = requestUri.origin == origin ? _cookies.header : null;
         if (cookie != null && cookie.isNotEmpty) {
           headers['Cookie'] = cookie;
           final xsrfToken = _cookieValue(cookie, 'XSRF-TOKEN');
@@ -2337,7 +2191,7 @@ class MissavClient extends ChangeNotifier implements VideoSourceClient {
         final dio =
             browserAdapter != null &&
                 requestUri.origin == browserOrigin &&
-                (!_browserAccountUnconfirmed || isApi || login != null)
+                (!_browserAccountUnconfirmed || isApi)
             ? _browserDio ?? _dio
             : _dio;
         response = await dio.request<dynamic>(
@@ -2415,11 +2269,9 @@ class MissavClient extends ChangeNotifier implements VideoSourceClient {
         requestUri,
         requestGeneration,
         requestCancelToken,
-        login: login,
       );
       final browser = _browserAdapter;
-      if (login == null &&
-          isApi &&
+      if (isApi &&
           status >= 200 &&
           status < 300 &&
           browser is MissavBrowserAdapter &&
@@ -2438,11 +2290,7 @@ class MissavClient extends ChangeNotifier implements VideoSourceClient {
             sourceUrl: redirectedUri.toString(),
           );
         }
-        final accountRequestHost = login != null
-            ? origin
-            : (isApi ? uri.origin : null);
-        if (accountRequestHost != null &&
-            redirectedUri.origin != accountRequestHost) {
+        if (isApi && redirectedUri.origin != uri.origin) {
           throw MissavException(
             'MissAV account request redirected to another host.',
             sourceUrl: requestUri.toString(),
@@ -2468,7 +2316,7 @@ class MissavClient extends ChangeNotifier implements VideoSourceClient {
         continue;
       }
       if (status == HttpStatus.unauthorized) {
-        if (login == null && requestUri.origin == origin) {
+        if (requestUri.origin == origin) {
           _updateAccountFromSource(null);
         }
         throw MissavAuthenticationException(sourceUrl: requestUri.toString());
@@ -2522,21 +2370,15 @@ class MissavClient extends ChangeNotifier implements VideoSourceClient {
     Response<dynamic> response,
     Uri uri,
     int generation,
-    CancelToken cancelToken, {
-    _MissavLoginCookies? login,
-  }) async {
+    CancelToken cancelToken,
+  ) async {
     if (uri.origin != origin ||
         generation != _sessionGeneration ||
-        (_browserAccountUnconfirmed && login == null)) {
+        _browserAccountUnconfirmed) {
       return;
     }
     final values = response.headers['set-cookie'];
     if (values == null || values.isEmpty) return;
-    if (login != null) {
-      login.cookies = login.cookies.withResponse(values);
-      return;
-    }
-
     await _writeSession(generation, () async {
       if (cancelToken.isCancelled) return;
       final updated = _cookies.withResponse(values);
@@ -2607,14 +2449,12 @@ class MissavClient extends ChangeNotifier implements VideoSourceClient {
     if (cookie == null) {
       await _secureStorage.delete(key: _sessionRecordKey);
       if (generation == _sessionGeneration) {
-        await _secureStorage.delete(key: _cookieKey);
+        await _secureStorage.delete(key: _legacyCookieKey);
       }
       return;
     }
 
     await _writeSessionRecord(cookies, cookie, userAgent);
-    if (generation != _sessionGeneration) return;
-    await _secureStorage.write(key: _cookieKey, value: cookie);
   }
 
   Future<void> _writeSessionRecord(
@@ -2657,7 +2497,7 @@ class MissavClient extends ChangeNotifier implements VideoSourceClient {
     if (accountChanged && !_disposed) notifyListeners();
     await _writeSession(generation, () async {
       await _secureStorage.delete(key: _sessionRecordKey);
-      await _secureStorage.delete(key: _cookieKey);
+      await _secureStorage.delete(key: _legacyCookieKey);
     });
   }
 
@@ -3793,12 +3633,6 @@ class MissavClient extends ChangeNotifier implements VideoSourceClient {
     _metadataDio.close(force: true);
     super.dispose();
   }
-}
-
-class _MissavLoginCookies {
-  _MissavLoginCookies(this.cookies);
-
-  _MissavCookies cookies;
 }
 
 class _MissavCookies {

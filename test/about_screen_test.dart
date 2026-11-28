@@ -379,10 +379,6 @@ class _FakeUpdateService extends UpdateService {
   final bool fail;
   final Completer<UpdateInfo?>? pendingCheck;
   int checks = 0;
-  int _revision = 0;
-
-  @override
-  int get channelRevision => _revision;
 
   @override
   Future<UpdateChannel> getUpdateChannel({String? currentVersion}) async =>
@@ -391,7 +387,6 @@ class _FakeUpdateService extends UpdateService {
   @override
   Future<void> setUpdateChannel(UpdateChannel channel) async {
     this.channel = channel;
-    _revision++;
   }
 
   @override

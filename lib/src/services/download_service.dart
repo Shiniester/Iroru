@@ -41,8 +41,6 @@ class DownloadService implements DownloadTaskRepository {
   // duplicate check while either call is waiting on the cache/filesystem.
   final Map<String, Future<DownloadTask>> _pendingTaskAdds = {};
   final Map<int, Future<void>> _workMetadataWriteQueues = {};
-  final StreamController<List<DownloadTask>> _tasksController =
-      StreamController<List<DownloadTask>>.broadcast();
   final StreamController<DownloadTaskChange> _taskChangesController =
       StreamController<DownloadTaskChange>.broadcast();
   final List<DownloadTask> _tasks = [];
@@ -72,8 +70,6 @@ class DownloadService implements DownloadTaskRepository {
   bool _saveRequested = false;
   Future<void>? _saveOperation;
 
-  @Deprecated('Use taskChangesStream and the download task providers instead.')
-  Stream<List<DownloadTask>> get tasksStream => _tasksController.stream;
   @override
   List<DownloadTask> get tasks {
     if (_performanceFixtureActive) {
@@ -1630,14 +1626,6 @@ class DownloadService implements DownloadTaskRepository {
       );
     }
     _taskChangesController.add(change);
-    // Keep the old API functional without paying for a full-list allocation
-    // after all in-repository consumers have moved to incremental providers.
-    if (_tasksController.hasListener) {
-      if (_performanceFixtureActive) {
-        _performanceTemporaryListAllocations++;
-      }
-      _tasksController.add(List.unmodifiable(List<DownloadTask>.of(_tasks)));
-    }
   }
 
   void _emitTaskReset() {
@@ -2398,7 +2386,6 @@ class DownloadService implements DownloadTaskRepository {
   }
 
   void dispose() {
-    _tasksController.close();
     _taskChangesController.close();
     for (final token in _cancelTokens.values) {
       token.cancel();

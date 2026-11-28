@@ -66,8 +66,29 @@ void main() {
     expect(service.notifiedChannels, [UpdateChannel.stable]);
   });
 
+  test('an unread startup update shows the dot until About opens', () async {
+    final service = _QueuedUpdateService()..channel = UpdateChannel.beta;
+    final container = ProviderContainer(
+      overrides: [updateServiceProvider.overrideWithValue(service)],
+    );
+    addTearDown(container.dispose);
+    final controller = container.read(updateCheckControllerProvider.notifier);
+
+    final check = controller.checkForUpdates(autoCheck: true);
+    await service.started[0].future;
+    service.results[0].complete(_info('4.6.0-beta.1'));
+    expect((await check).outcome, UpdateCheckOutcome.available);
+    expect(container.read(showUpdateRedDotProvider), isTrue);
+    expect(service.notifiedChannels, isEmpty);
+
+    controller.markUpdatesRead();
+    expect(container.read(showUpdateRedDotProvider), isFalse);
+    expect(container.read(hasNewVersionProvider), isTrue);
+    expect(service.notifiedChannels, [UpdateChannel.beta]);
+  });
+
   test(
-    'a pending channel change rejects checks for the previous channel',
+    'a check cannot start while the selected update channel is saving',
     () async {
       final service = _QueuedUpdateService();
       service.saveGate = Completer<void>();
@@ -79,10 +100,7 @@ void main() {
 
       final selection = controller.selectUpdateChannel(UpdateChannel.beta);
       await service.saveStarted.future;
-      final staleManual = await controller.checkForUpdates(
-        force: true,
-        channel: UpdateChannel.stable,
-      );
+      final staleManual = await controller.checkForUpdates(force: true);
 
       expect(staleManual.outcome, UpdateCheckOutcome.stale);
       expect(service.forces, isEmpty);
@@ -115,6 +133,10 @@ void main() {
       service.saveGate!.complete();
       expect((await selection).outcome, UpdateCheckOutcome.stale);
       expect(service.channel, UpdateChannel.beta);
+      expect(
+        container.read(updateCheckControllerProvider).selectedChannel,
+        UpdateChannel.beta,
+      );
       expect(service.forces, isEmpty);
     },
   );
@@ -127,10 +149,7 @@ void main() {
     addTearDown(container.dispose);
     final controller = container.read(updateCheckControllerProvider.notifier);
 
-    final initialCheck = controller.checkForUpdates(
-      force: true,
-      channel: UpdateChannel.stable,
-    );
+    final initialCheck = controller.checkForUpdates(force: true);
     await service.started[0].future;
     service.results[0].complete(null);
     await initialCheck;
@@ -141,30 +160,54 @@ void main() {
     );
 
     expect(failedSelection.outcome, UpdateCheckOutcome.failed);
-    expect(controller.selectedChannel, UpdateChannel.stable);
+    expect(
+      container.read(updateCheckControllerProvider).selectedChannel,
+      UpdateChannel.stable,
+    );
 
     service.failSave = false;
-    final nextCheck = controller.checkForUpdates(
-      force: true,
-      channel: UpdateChannel.stable,
-    );
+    final nextCheck = controller.checkForUpdates(force: true);
     await service.started[1].future;
     service.results[1].complete(null);
     expect((await nextCheck).outcome, UpdateCheckOutcome.upToDate);
   });
 
+  test('a failed newer selection shows the channel already saved', () async {
+    final service = _QueuedUpdateService()..saveGate = Completer<void>();
+    final container = ProviderContainer(
+      overrides: [updateServiceProvider.overrideWithValue(service)],
+    );
+    addTearDown(container.dispose);
+    final controller = container.read(updateCheckControllerProvider.notifier);
+    expect(await controller.loadSelectedChannel(), UpdateChannel.stable);
+
+    final firstSelection = controller.selectUpdateChannel(UpdateChannel.beta);
+    await service.saveStarted.future;
+
+    service.failSave = true;
+    final newerSelection = await controller.selectUpdateChannel(
+      UpdateChannel.stable,
+    );
+    expect(newerSelection.outcome, UpdateCheckOutcome.failed);
+    expect(
+      container.read(updateCheckControllerProvider).selectedChannel,
+      UpdateChannel.beta,
+    );
+
+    service.saveGate!.complete();
+    expect((await firstSelection).outcome, UpdateCheckOutcome.stale);
+    expect(service.forces, isEmpty);
+  });
+
   test('a non-null older beta result is up to date', () async {
-    final service = _QueuedUpdateService();
+    final service = _QueuedUpdateService()..channel = UpdateChannel.beta;
     final container = ProviderContainer(
       overrides: [updateServiceProvider.overrideWithValue(service)],
     );
     addTearDown(container.dispose);
     final controller = container.read(updateCheckControllerProvider.notifier);
 
-    final check = controller.checkForUpdates(
-      force: true,
-      channel: UpdateChannel.beta,
-    );
+    final check = controller.checkForUpdates(force: true);
     await service.started[0].future;
     service.results[0].complete(
       const UpdateInfo(
@@ -195,19 +238,14 @@ class _QueuedUpdateService extends UpdateService {
   Completer<void>? saveGate;
   bool failSave = false;
   int _requestCount = 0;
-  int _revision = 0;
   UpdateChannel channel = UpdateChannel.stable;
 
   @override
-  int get channelRevision => _revision;
-
-  @override
   Future<UpdateChannel> getUpdateChannel({String? currentVersion}) async =>
-      UpdateChannel.stable;
+      channel;
 
   @override
   Future<void> setUpdateChannel(UpdateChannel channel) async {
-    _revision++;
     if (failSave) throw StateError('save failed');
     this.channel = channel;
     if (!saveStarted.isCompleted) saveStarted.complete();

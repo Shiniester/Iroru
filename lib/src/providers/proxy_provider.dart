@@ -34,12 +34,6 @@ class ProxySettingsNotifier extends StateNotifier<ProxySettings> {
     }
   }
 
-  /// Compatibility API for the old two-state settings UI.
-  @Deprecated('Use setMode instead')
-  Future<void> setEnabled(bool value) async {
-    await setMode(value ? ProxyMode.manual : ProxyMode.direct);
-  }
-
   Future<bool> setAddress(String value) async {
     if (value.trim().isNotEmpty &&
         ProxyConfig.normalizeAddress(value) == null) {

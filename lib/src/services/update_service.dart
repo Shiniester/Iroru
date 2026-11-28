@@ -57,8 +57,6 @@ class UpdateService {
   Future<void> _channelWriteTail = Future<void>.value();
   Future<void> _cacheWriteTail = Future<void>.value();
 
-  int get channelRevision => _channelRevision;
-
   final Dio _dio;
   final FileOpener _openFile;
   final ProcessStarter _processStarter;
