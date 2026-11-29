@@ -34,4 +34,15 @@ finish() {
 trap finish EXIT
 trap 'exit 143' TERM
 trap 'exit 130' INT
-"$@"
+for attempt in {1..10}; do
+  if flutter devices --machine | grep -E '"id":[[:space:]]*"emulator-5554"' >/dev/null; then
+    "$@"
+    exit 0
+  fi
+  if [ "$attempt" -lt 10 ]; then
+    sleep 2
+  fi
+done
+echo 'Flutter did not discover emulator-5554.' >&2
+flutter --verbose devices >&2 || true
+exit 1

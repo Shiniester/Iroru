@@ -481,8 +481,11 @@ jobs:
           flutter-version: '3.44.7'
           channel: 'stable'
           cache: true
+          cache-key: "flutter-ios-simulator-:os:-:channel:-:version:-:arch:-:hash:-${{ hashFiles('scripts/ci/flutter_ios_simulator_log_stream.patch') }}"
           pub-cache: true
 
+      - name: Apply Flutter iOS simulator startup fix
+        run: bash scripts/ci/apply_flutter_ios_simulator_fix.sh
 
       - name: Get Dependencies
         run: flutter pub get

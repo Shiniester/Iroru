@@ -180,16 +180,34 @@ fi
         self.assertTrue((self.output / "logcat-live.txt").is_file())
         self.assertFalse((self.output / "activities.txt").exists())
 
+    def test_waits_until_flutter_discovers_the_emulator(self):
+        self.write_flutter(
+            'test -f "$RUNNER_TEMP/flutter-device-ready"\n',
+            devices="""if [ -f "$RUNNER_TEMP/flutter-device-probed" ]; then
+  touch "$RUNNER_TEMP/flutter-device-ready"
+  echo '[{"id": "emulator-5554"}]'
+else
+  touch "$RUNNER_TEMP/flutter-device-probed"
+  echo '[]'
+fi
+""",
+        )
+        result = self.run_wrapper("0")
+        self.assertEqual(0, result.returncode, result.stderr)
+
     def test_term_is_nonzero_and_captures_diagnostics(self):
         self.write_flutter('kill -TERM "$PPID"\nexit 0\n')
         result = self.run_wrapper("0")
         self.assertEqual(143, result.returncode)
         self.assertTrue((self.output / "activities.txt").is_file())
 
-    def write_flutter(self, body):
+    def write_flutter(self, body, devices="""echo '[{"id": "emulator-5554"}]'\n"""):
         self.write_command(
             "flutter",
             "#!/usr/bin/env bash\n"
+            'if [ "$*" = "devices --machine" ]; then\n'
+            + devices
+            + "  exit 0\nfi\n"
             "printf '%s\\n' \"$*\" > \"$FLUTTER_CALLS\"\n"
             + body,
         )

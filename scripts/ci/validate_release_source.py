@@ -29,6 +29,8 @@ ANDROID_SOURCE_FILES = {
 
 FULL_SOURCE_FILES = {
     ".github/actions/linux-native-audio-cache/action.yml": (),
+    "scripts/ci/apply_flutter_ios_simulator_fix.sh": (),
+    "scripts/ci/flutter_ios_simulator_log_stream.patch": (),
     "scripts/ci/run_android_emulator_test.sh": (),
     "scripts/native_audio/build_darwin.sh": (),
 }
