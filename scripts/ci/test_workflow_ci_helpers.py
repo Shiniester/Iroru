@@ -156,6 +156,8 @@ elif [[ \"$1\" == logcat ]]; then
   done
 elif [[ \"$1\" == devices ]]; then
   echo emulator-5554
+elif [[ \"$*\" == \"reconnect offline\" ]]; then
+  touch \"$RUNNER_TEMP/android-reconnected\"
 else
   echo diagnostics
 fi
@@ -172,6 +174,8 @@ fi
         self.assertIn("streamed-log", (self.output / "logcat-live.txt").read_text())
         self.assertIn("final-log", (self.output / "logcat-final.txt").read_text())
         self.assertIn("diagnostics", (self.output / "activities.txt").read_text())
+        self.assertEqual(1, len(self.flutter_calls.read_text().splitlines()))
+        self.assertNotIn("reconnect offline", self.adb_calls.read_text())
 
     def test_success_returns_zero_without_failure_dumps(self):
         self.write_flutter("sleep 0.05\nexit 0\n")
@@ -195,6 +199,39 @@ fi
         result = self.run_wrapper("0")
         self.assertEqual(0, result.returncode, result.stderr)
 
+    def test_reconnects_and_retries_a_vm_service_startup_disconnect(self):
+        self.write_flutter(
+            """if [ -f "$RUNNER_TEMP/android-reconnected" ]; then
+  echo 'Android integration tests passed'
+  exit 0
+fi
+echo 'registerService: (-32000) Service connection disposed' >&2
+exit 1
+"""
+        )
+        result = self.run_wrapper("0")
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+        self.assertEqual(2, len(self.flutter_calls.read_text().splitlines()))
+        self.assertEqual(
+            1, self.adb_calls.read_text().splitlines().count("reconnect offline")
+        )
+        self.assertIn(
+            "Service connection disposed", (self.output / "flutter-test.txt").read_text()
+        )
+        self.assertIn(
+            "Android integration tests passed",
+            (self.output / "flutter-test-retry.txt").read_text(),
+        )
+
+    def test_persistent_vm_service_disconnect_fails_after_one_retry(self):
+        self.write_flutter(
+            "echo 'registerService: (-32000) Service connection disposed' >&2\nexit 4\n"
+        )
+        result = self.run_wrapper("0")
+        self.assertEqual(4, result.returncode, result.stdout + result.stderr)
+        self.assertEqual(2, len(self.flutter_calls.read_text().splitlines()))
+        self.assertTrue((self.output / "activities.txt").exists())
+
     def test_term_is_nonzero_and_captures_diagnostics(self):
         self.write_flutter('kill -TERM "$PPID"\nexit 0\n')
         result = self.run_wrapper("0")
@@ -208,7 +245,7 @@ fi
             'if [ "$*" = "devices --machine" ]; then\n'
             + devices
             + "  exit 0\nfi\n"
-            "printf '%s\\n' \"$*\" > \"$FLUTTER_CALLS\"\n"
+            "printf '%s\\n' \"$*\" >> \"$FLUTTER_CALLS\"\n"
             + body,
         )
 
