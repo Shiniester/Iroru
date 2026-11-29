@@ -400,6 +400,26 @@ void _pushGlobalAudioDetail(BuildContext context, String label) {
   );
 }
 
+Future<void> _commitAndroidBackGesture(WidgetTester tester) async {
+  Future<void> sendBackGesture(MethodCall call) =>
+      tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+        'flutter/backgesture',
+        const StandardMethodCodec().encodeMethodCall(call),
+        (_) {},
+      );
+
+  await sendBackGesture(
+    const MethodCall('startBackGesture', <String, dynamic>{
+      'touchOffset': <double>[5, 300],
+      'progress': 0.0,
+      'swipeEdge': 0,
+    }),
+  );
+  await tester.pump();
+  await sendBackGesture(const MethodCall('commitBackGesture'));
+  await tester.pumpAndSettle();
+}
+
 PageController _pages(WidgetTester tester) => tester
     .widget<PageView>(find.byKey(const ValueKey('audio-tab-pages')))
     .controller!;
@@ -2909,6 +2929,71 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  for (final foreground in ['home', 'detail', 'sheet']) {
+    testWidgets(
+      'Android back preserves the detail in an inactive tab ($foreground)',
+      variant: TargetPlatformVariant.only(TargetPlatform.android),
+      (tester) async {
+        tester.view.physicalSize = const Size(390, 844);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        final reduced = ValueNotifier(false);
+        addTearDown(reduced.dispose);
+        await _pumpAudioScreen(
+          tester,
+          reduced,
+          screen: const MainScreen(),
+          theme: AppTheme.lightTheme(null),
+        );
+        final audioContext = tester.element(find.byType(AudioScreen));
+        final l10n = S.of(audioContext);
+        const backgroundLabel = 'Background Audio detail';
+        _pushGlobalAudioDetail(audioContext, backgroundLabel);
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.text(l10n.navSettings));
+        await tester.pumpAndSettle();
+        final settings = find.byType(SettingsScreen);
+        expect(settings.hitTestable(), findsOneWidget);
+
+        const foregroundLabel = 'Foreground Settings page';
+        final foregroundPage = find.text(foregroundLabel);
+        switch (foreground) {
+          case 'detail':
+            unawaited(
+              pushBottomDockRoute(
+                tester.element(settings),
+                builder: (_) => const Scaffold(body: Text(foregroundLabel)),
+              ),
+            );
+          case 'sheet':
+            unawaited(
+              showResponsiveBottomSheet<void>(
+                context: tester.element(settings),
+                builder: (_) =>
+                    const SizedBox(height: 80, child: Text(foregroundLabel)),
+              ),
+            );
+        }
+        if (foreground != 'home') {
+          await tester.pumpAndSettle();
+          expect(foregroundPage.hitTestable(), findsOneWidget);
+        }
+
+        await _commitAndroidBackGesture(tester);
+
+        expect(foregroundPage, findsNothing);
+        expect(settings.hitTestable(), findsOneWidget);
+        if (foreground == 'home') {
+          expect(find.text(l10n.pressBackAgainToExit), findsOneWidget);
+        }
+        await tester.tap(find.text(l10n.navMy));
+        await tester.pumpAndSettle();
+        expect(find.text(backgroundLabel).hitTestable(), findsOneWidget);
+      },
+    );
+  }
+
   testWidgets(
     'iOS edge back pops only the active tab detail',
     (tester) async {
@@ -3497,6 +3582,56 @@ void main() {
     );
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets(
+    'Android back closes the full player before the tab detail',
+    variant: TargetPlatformVariant.only(TargetPlatform.android),
+    (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final reduced = ValueNotifier(false);
+      addTearDown(reduced.dispose);
+      await _pumpAudioScreen(
+        tester,
+        reduced,
+        screen: const MainScreen(),
+        theme: AppTheme.lightTheme(null),
+        track: const AudioTrack(
+          id: 'back-player-track',
+          title: 'Back player track',
+          url: 'https://example.invalid/audio.mp3',
+        ),
+      );
+      _pushGlobalAudioDetail(
+        tester.element(find.byType(AudioScreen)),
+        'Detail below player',
+      );
+      await tester.pumpAndSettle();
+      final detail = find.text('Detail below player');
+      expect(detail.hitTestable(), findsOneWidget);
+      final detailRoute = ModalRoute.of(tester.element(detail))!;
+
+      await tester.tap(find.text('Back player track'));
+      await tester.pumpAndSettle();
+      expect(find.byType(AudioPlayerScreen), findsOneWidget);
+
+      await _commitAndroidBackGesture(tester);
+
+      expect(
+        (
+          playerVisible: find.byType(AudioPlayerScreen).evaluate().isNotEmpty,
+          detailActive: detailRoute.isActive,
+        ),
+        (playerVisible: false, detailActive: true),
+      );
+      expect(detail.hitTestable(), findsOneWidget);
+
+      await _commitAndroidBackGesture(tester);
+      expect(detail, findsNothing);
+      expect(find.byType(AudioScreen), findsOneWidget);
+    },
+  );
 
   testWidgets(
     'back cancels a player launch preview without popping the tab detail',

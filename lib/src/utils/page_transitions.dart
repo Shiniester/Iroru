@@ -154,6 +154,11 @@ class _PageTransitionState extends State<_PageTransition>
         !_enabled) {
       return false;
     }
+    final navigator = widget.route.navigator!;
+    final navigation = AppNavigationScope.maybeOf(context);
+    if (navigation?.isInactiveTabNavigator(navigator) == true) return false;
+    final enclosingRoute = ModalRoute.of(navigator.context);
+    if (enclosingRoute?.isCurrent == false) return false;
     _startGesture(progress: 1 - backEvent.progress);
     return _dragging;
   }

@@ -158,6 +158,10 @@ class AppNavigationController extends NavigatorObserver with ChangeNotifier {
   NavigatorState? tabNavigator(int index) =>
       _tabNavigatorKeys[index].currentState;
 
+  bool isInactiveTabNavigator(NavigatorState navigator) =>
+      !identical(navigator, tabNavigator(_selectedIndex)) &&
+      _tabNavigatorKeys.any((key) => identical(navigator, key.currentState));
+
   NavigatorObserver tabObserver(int index) => _tabObservers[index];
   Iterable<PopupRoute<dynamic>> get sheetRoutes {
     final visible = <PopupRoute<dynamic>>[];
