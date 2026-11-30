@@ -37,7 +37,7 @@ import 'package:iroru/l10n/app_localizations.dart';
 import 'package:iroru/src/services/storage_service.dart';
 import 'package:iroru/src/providers/audio_provider.dart';
 import 'package:iroru/src/providers/settings_provider.dart'
-    show pageSizeProvider;
+    show pageSizeProvider, privacyModeSettingsProvider;
 import 'package:iroru/src/providers/works_provider.dart'
     show LayoutType, WorksNotifier, worksProvider;
 import 'package:iroru/src/screens/main_screen.dart';
@@ -11545,6 +11545,128 @@ void main() {
     );
     expect(find.byType(Image), findsWidgets);
   });
+
+  testWidgets('comic cover stays blurred while a new size decodes', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(120, 600);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final container = await pump(
+      tester,
+      Scaffold(
+        body: Center(
+          child: ComicCover(source: _comic.source, page: _comic.coverPage),
+        ),
+      ),
+      _Library(),
+      _Source(),
+      loadImage: (_) async => _highResolutionPng,
+      reduceMotion: true,
+    );
+    final privacy = container.read(privacyModeSettingsProvider.notifier);
+    await privacy.setBlurCoverInApp(true);
+    await privacy.setEnabled(true);
+
+    final cover = find.byType(ComicCover);
+    final image = find.descendant(of: cover, matching: find.byType(Image));
+    final rawImage = find.descendant(
+      of: image,
+      matching: find.byType(RawImage),
+    );
+    final blur = find.ancestor(
+      of: rawImage,
+      matching: find.byType(ImageFiltered),
+    );
+    await waitForDecodedImage(tester, image);
+    expect(blur, findsOneWidget);
+
+    tester.view.physicalSize = const Size(200, 600);
+    await tester.pump();
+    expect(tester.getSize(cover).width, 200);
+    expect(tester.widget<RawImage>(rawImage).image!.width, 120);
+    expect(blur, findsOneWidget);
+
+    expect((await waitForDecodedImage(tester, image)).width, 200);
+    expect(blur, findsOneWidget);
+  });
+
+  for (final layout in LayoutType.values) {
+    testWidgets('comic covers honor in-app privacy in ${layout.name}', (
+      tester,
+    ) async {
+      await StorageService.setString(
+        ComicLayoutNotifier.preferenceKey,
+        layout.name,
+      );
+      final library = _Library()
+        ..last = ComicProgress(_comic, 'one', 0, DateTime(2026));
+      final container = await pump(
+        tester,
+        const ComicScreen(),
+        library,
+        _Source(),
+      );
+      await waitForComicCardImage(tester, _comic.title);
+      final card = comicCardForTitle(_comic.title);
+      final cardBlur = find.descendant(
+        of: card,
+        matching: find.byType(ImageFiltered),
+      );
+      final privacy = container.read(privacyModeSettingsProvider.notifier);
+
+      await privacy.setEnabled(true);
+      await tester.pump();
+      expect(cardBlur, findsNothing);
+
+      await privacy.setBlurCoverInApp(true);
+      await tester.pump();
+      expect(cardBlur, findsOneWidget);
+
+      await tester.tap(find.text(_comic.title));
+      await tester.pumpAndSettle();
+      final detailCover = find.byKey(const ValueKey('comic-detail-cover'));
+      await waitForDecodedImage(
+        tester,
+        find.descendant(of: detailCover, matching: find.byType(Image)),
+      );
+      final detailBlur = find.descendant(
+        of: detailCover,
+        matching: find.byType(ImageFiltered),
+      );
+      expect(detailBlur, findsOneWidget);
+
+      await tester.tap(detailCover);
+      final preview = find.byType(CoverPreviewDialog);
+      await waitForFinder(tester, preview);
+      await tester.pumpAndSettle();
+      expect(
+        find.descendant(of: preview, matching: find.byType(ImageFiltered)),
+        findsOneWidget,
+      );
+      await tester.tapAt(tester.getCenter(preview));
+      await tester.pumpAndSettle();
+
+      await privacy.setEnabled(false);
+      await tester.pump();
+      expect(detailBlur, findsNothing);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(cardBlur, findsNothing);
+
+      await privacy.setEnabled(true);
+      await selectComicPage(tester, 2);
+      await tester.pumpAndSettle();
+      await waitForComicCardImage(tester, _comic.title);
+      expect(
+        find.descendant(
+          of: find.byType(LocalHistoryCard),
+          matching: find.byType(ImageFiltered),
+        ),
+        findsOneWidget,
+      );
+    });
+  }
 
   for (final grid in [false, true]) {
     testWidgets(

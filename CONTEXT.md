@@ -659,6 +659,12 @@ and panned across it. It is distinct from the Player Cover Page and saves the
 unblurred source artwork.
 _Avoid_: Player Cover Page, artwork editor
 
+**In-App Cover Blur (模糊应用内封面)**:
+A Privacy Mode option for blurring cover art shown inside Iroru, including on
+the Comic Screen, Comic Details Screen, and Cover Preview. It applies to cover
+art. Comic pages and chapter page thumbnails remain readable.
+_Avoid_: Notification Cover Blur
+
 ## 界面外观
 
 **应用配色**：

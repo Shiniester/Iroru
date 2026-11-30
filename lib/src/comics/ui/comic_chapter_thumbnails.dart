@@ -124,6 +124,7 @@ class _ComicChapterThumbnailsState
                               maxWidth: width,
                               maxHeight: height,
                               cornerRadius: 6,
+                              blurInPrivacyMode: false,
                             ),
                           ),
                         ),

@@ -149,6 +149,7 @@ class ComicImage extends StatelessWidget {
     this.onFirstFrameReady,
     this.deferImage = false,
     this.animateLoadingIndicator = true,
+    required this.blurInPrivacyMode,
   });
 
   final ComicPage page;
@@ -159,6 +160,7 @@ class ComicImage extends StatelessWidget {
   final VoidCallback? onFirstFrameReady;
   final bool deferImage;
   final bool animateLoadingIndicator;
+  final bool blurInPrivacyMode;
   BoxFit get fit => BoxFit.contain;
 
   @override
@@ -195,7 +197,7 @@ class ComicImage extends StatelessWidget {
         gaplessPlayback: true,
         frameBuilder: (context, child, frame, wasSynchronouslyLoaded) {
           if (frame == 0) notifyReady();
-          return child;
+          return blurInPrivacyMode ? PrivacyBlurCover(child: child) : child;
         },
         errorBuilder: (context, error, stackTrace) {
           notifyReady();
@@ -255,6 +257,7 @@ class ComicCover extends ConsumerStatefulWidget {
     this.deferCacheUpgradeUntilRouteCompleted = false,
     this.preservePreviousImage = false,
     this.animateLoadingIndicator = true,
+    this.blurInPrivacyMode = true,
   });
 
   final String source;
@@ -274,6 +277,7 @@ class ComicCover extends ConsumerStatefulWidget {
   final bool deferCacheUpgradeUntilRouteCompleted;
   final bool preservePreviousImage;
   final bool animateLoadingIndicator;
+  final bool blurInPrivacyMode;
 
   @override
   ConsumerState<ComicCover> createState() => _ComicCoverState();
@@ -469,6 +473,7 @@ class _ComicCoverState extends ConsumerState<ComicCover> {
               () => ref.invalidate(_comicImageBytesProvider(request)),
           onFirstFrameReady: widget.onFirstFrameReady,
           animateLoadingIndicator: widget.animateLoadingIndicator,
+          blurInPrivacyMode: widget.blurInPrivacyMode,
           deferImage:
               (picture == null && !widget.loadImage) ||
               (holdForRoute && !hasInitialDecode),
@@ -1125,19 +1130,17 @@ class _ComicGridState extends ConsumerState<ComicGrid> {
       layoutType: layoutType,
       title: comic.title,
       sourceLabel: sourceLabel,
-      cover: PrivacyBlurCover(
-        child: Center(
-          child: ComicCover(
-            source: comic.source,
-            page: comic.coverPage,
-            maxWidth: coverWidth,
-            placeholderAspectRatio: placeholderAspectRatio,
-            onFirstFrameReady: onFirstFrameReady,
-            onRetry: onRetry,
-            loadImage: loadImage,
-            useCachedFrame: useCachedFrame,
-            animateLoadingIndicator: loadImage,
-          ),
+      cover: Center(
+        child: ComicCover(
+          source: comic.source,
+          page: comic.coverPage,
+          maxWidth: coverWidth,
+          placeholderAspectRatio: placeholderAspectRatio,
+          onFirstFrameReady: onFirstFrameReady,
+          onRetry: onRetry,
+          loadImage: loadImage,
+          useCachedFrame: useCachedFrame,
+          animateLoadingIndicator: loadImage,
         ),
       ),
       onOpen: () => openComic(

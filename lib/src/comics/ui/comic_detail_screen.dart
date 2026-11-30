@@ -1079,6 +1079,7 @@ class _ComicDetailScreenState extends ConsumerState<ComicDetailScreen>
                                 maxHeight: 40,
                                 placeholderAspectRatio: 1,
                                 cornerRadius: 0,
+                                blurInPrivacyMode: false,
                               ),
                             ),
                           ),
