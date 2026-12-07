@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:dio/dio.dart';
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
@@ -17,6 +18,7 @@ import 'package:iroru/l10n/app_localizations.dart';
 import 'package:iroru/src/providers/audio_provider.dart';
 import 'package:iroru/src/providers/works_provider.dart';
 import 'package:iroru/src/services/storage_service.dart';
+import 'package:iroru/src/videos/ui/file_video_playback_screen.dart';
 import 'package:iroru/src/videos/ui/video_collection_view.dart';
 import 'package:iroru/src/videos/ui/video_details_screen.dart';
 import 'package:iroru/src/videos/ui/video_downloads_screen.dart';
@@ -2496,6 +2498,95 @@ void main() {
     await tester.pumpAndSettle();
     expect(observer.pushes, pushesBeforeSelection + 1);
     expect(find.byType(VideoDownloadsScreen), findsOneWidget);
+  });
+
+  testWidgets('video drawer opens a selected file and handles cancellation', (
+    tester,
+  ) async {
+    final client = _TestMissavClient(
+      catalog: const VideoCatalogPage(
+        title: 'Home catalog',
+        url: 'https://missav.ai/cn',
+      ),
+    );
+    SharedPreferences.setMockInitialValues({});
+    final library = _GatedVideoLibrary(await SharedPreferences.getInstance());
+    final downloads = _TestVideoDownloads(client: client, library: library);
+    FilePickerIO.registerWith();
+    final channel = MethodChannel(
+      'miguelruivo.flutter.plugins.filepicker',
+      Platform.isLinux || Platform.isWindows || Platform.isMacOS
+          ? const JSONMethodCodec()
+          : const StandardMethodCodec(),
+    );
+    final messenger = tester.binding.defaultBinaryMessenger;
+    String? selectedPath;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      expect(call.method, 'custom');
+      expect(call.arguments['allowMultipleSelection'], isFalse);
+      expect(call.arguments['withData'], isFalse);
+      if (selectedPath == null) return null;
+      return [
+        {'name': 'My video.MKV', 'path': selectedPath, 'size': 100},
+      ];
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+
+    await tester.pumpWidget(
+      _app(client, library, downloads, const VideoScreen()),
+    );
+    await tester.pumpAndSettle();
+
+    Future<void> pickFromDrawer() async {
+      await tester.tap(find.byKey(const ValueKey('library-menu-button')));
+      await tester.pumpAndSettle();
+      final tile = find.byKey(const ValueKey('video-open-local-file'));
+      await tester.scrollUntilVisible(
+        tile,
+        240,
+        scrollable: find
+            .descendant(
+              of: find.byKey(const ValueKey('library-drawer')),
+              matching: find.byType(Scrollable),
+            )
+            .first,
+      );
+      await tester.tap(tile);
+    }
+
+    await pickFromDrawer();
+    await tester.pumpAndSettle();
+    expect(find.byType(FileVideoPlaybackScreen), findsNothing);
+
+    selectedPath = r'C:\Videos\My video.MKV';
+    final screenInitialization = Completer<void>();
+    library.initializationGate = screenInitialization;
+    await pickFromDrawer();
+    final playerFinder = find.byType(FileVideoPlaybackScreen);
+    for (
+      var frame = 0;
+      frame < 40 && playerFinder.evaluate().isEmpty;
+      frame++
+    ) {
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    expect(playerFinder, findsOneWidget);
+    final player = tester.widget<FileVideoPlaybackScreen>(playerFinder);
+    expect(player.fileName, 'My video.MKV');
+    expect(player.localPath, selectedPath);
+
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    screenInitialization.complete();
+    library.initializationGate = null;
+    expect(find.byType(VideoScreen), findsOneWidget);
+
+    selectedPath = r'C:\Videos\playlist.m3u8';
+    await pickFromDrawer();
+    await tester.pumpAndSettle();
+    final l10n = await S.delegate.load(const Locale('en'));
+    expect(find.text(l10n.openLocalVideoFailed), findsOneWidget);
+    expect(playerFinder, findsNothing);
   });
 
   testWidgets('video drawer uses the source route allowlist', (tester) async {
@@ -5548,6 +5639,19 @@ Future<VideoLibrary> _testLibrary() async {
     preferences: await SharedPreferences.getInstance(),
     historyDatabase: FakeLocalHistoryDatabase(),
   );
+}
+
+class _GatedVideoLibrary extends VideoLibrary {
+  _GatedVideoLibrary(SharedPreferences preferences)
+    : super(
+        preferences: preferences,
+        historyDatabase: FakeLocalHistoryDatabase(),
+      );
+
+  Completer<void>? initializationGate;
+
+  @override
+  Future<void> initialize() => initializationGate?.future ?? super.initialize();
 }
 
 class _EmptyVideoSecureStorage implements FlutterSecureStorage {

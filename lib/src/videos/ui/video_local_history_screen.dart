@@ -32,7 +32,7 @@ import '../video_models.dart';
 import '../video_providers.dart';
 import 'video_collection_view.dart';
 import 'video_details_screen.dart';
-import 'work_video_playback_screen.dart';
+import 'file_video_playback_screen.dart';
 
 typedef _ExternalHistoryVideo = ({
   VideoItem video,
@@ -200,7 +200,7 @@ class _VideoLocalHistoryScreenState
     }
     await pushBottomDockRoute(
       context,
-      builder: (_) => WorkVideoPlaybackScreen(
+      builder: (_) => FileVideoPlaybackScreen(
         videoId: video.videoId,
         fileIdentity: video.fileIdentity,
         fileName: video.fileName,

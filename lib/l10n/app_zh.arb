@@ -854,6 +854,8 @@
   "fileNotExist": "文件不存在：{title}",
   "cannotPreviewPdfMissingId": "无法预览PDF：缺少文件标识",
   "videoFileNotExist": "视频文件不存在",
+  "openLocalVideo": "打开本地视频",
+  "openLocalVideoFailed": "无法打开文件。请选择其他视频。",
   "cannotOpenVideo": "无法打开视频",
   "errorInfo": "错误信息: {message}",
   "installVideoPlayerApp": "请安装视频播放器应用（如 VLC、MX Player 等）",

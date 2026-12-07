@@ -854,6 +854,8 @@
   "fileNotExist": "檔案不存在：{title}",
   "cannotPreviewPdfMissingId": "無法預覽PDF：缺少檔案標識",
   "videoFileNotExist": "影片檔案不存在",
+  "openLocalVideo": "開啟本機影片",
+  "openLocalVideoFailed": "無法開啟檔案。請選擇其他影片。",
   "cannotOpenVideo": "無法開啟影片",
   "errorInfo": "錯誤資訊: {message}",
   "installVideoPlayerApp": "請安裝影片播放器應用程式（如 VLC、MX Player 等）",

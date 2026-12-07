@@ -20,7 +20,7 @@ import 'package:iroru/src/services/storage_service.dart';
 import 'package:iroru/src/videos/missav_client.dart';
 import 'package:iroru/src/videos/ui/video_details_screen.dart';
 import 'package:iroru/src/videos/ui/video_local_history_screen.dart';
-import 'package:iroru/src/videos/ui/work_video_playback_screen.dart';
+import 'package:iroru/src/videos/ui/file_video_playback_screen.dart';
 import 'package:iroru/src/videos/video_browse_preferences.dart';
 import 'package:iroru/src/videos/video_download_task.dart';
 import 'package:iroru/src/videos/video_downloads.dart';
@@ -358,10 +358,10 @@ void main() {
     await tester.pumpWidget(_app(fixture));
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(ValueKey('video-local-history-$videoId')));
-    await _pumpUntilFound(tester, find.byType(WorkVideoPlaybackScreen));
+    await _pumpUntilFound(tester, find.byType(FileVideoPlaybackScreen));
     expect(
       tester
-          .widget<WorkVideoPlaybackScreen>(find.byType(WorkVideoPlaybackScreen))
+          .widget<FileVideoPlaybackScreen>(find.byType(FileVideoPlaybackScreen))
           .appTabIndex,
       appVideoTabIndex,
     );
@@ -434,10 +434,10 @@ void main() {
     await tester.pumpAndSettle();
     final card = find.byKey(ValueKey('video-local-history-$videoId'));
     tester.widget<LocalHistoryCard>(card).onResume!();
-    await _pumpUntilFound(tester, find.byType(WorkVideoPlaybackScreen));
+    await _pumpUntilFound(tester, find.byType(FileVideoPlaybackScreen));
 
-    final player = tester.widget<WorkVideoPlaybackScreen>(
-      find.byType(WorkVideoPlaybackScreen),
+    final player = tester.widget<FileVideoPlaybackScreen>(
+      find.byType(FileVideoPlaybackScreen),
     );
     expect(player.videoId, videoId);
     expect(player.localPath, isNull);

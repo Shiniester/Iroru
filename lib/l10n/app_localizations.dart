@@ -4726,6 +4726,18 @@ abstract class S {
   /// **'Video file does not exist'**
   String get videoFileNotExist;
 
+  /// Action in the video menu that opens the system file picker.
+  ///
+  /// In en, this message translates to:
+  /// **'Open local video'**
+  String get openLocalVideo;
+
+  /// Shown when the file picker fails or returns a file that cannot be opened as a local video.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not open the file. Choose another video.'**
+  String get openLocalVideoFailed;
+
   /// No description provided for @cannotOpenVideo.
   ///
   /// In en, this message translates to:

@@ -203,6 +203,10 @@ _Avoid_: Video Watch History, Historical Playback Queue
 A saved copy of a video for playback without access to its Video Source.
 _Avoid_: Video Source Favorite, playback buffer
 
+**Local Video (本地视频)**:
+A video file the user selects from device storage to play in Iroru.
+_Avoid_: Video Download
+
 **Simultaneous Audio and Video Playback (音声与视频同时播放)**:
 Playing an audio track and a video at the same time, each with independently
 adjustable volume.

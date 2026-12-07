@@ -46,7 +46,7 @@ import 'text_preview_screen.dart';
 import 'pdf_preview_screen.dart';
 import 'responsive_dialog.dart';
 import '../../l10n/app_localizations.dart';
-import '../videos/ui/work_video_playback_screen.dart';
+import '../videos/ui/file_video_playback_screen.dart';
 
 final _log = LogService.instance;
 
@@ -781,7 +781,7 @@ class _OfflineFileExplorerWidgetState
     );
     await pushBottomDockRoute(
       context,
-      builder: (_) => WorkVideoPlaybackScreen(
+      builder: (_) => FileVideoPlaybackScreen(
         videoId: resolvedSource.videoId,
         fileIdentity: resolvedSource.fileIdentity,
         fileName: resolvedSource.fileName,

@@ -2603,6 +2603,13 @@ class SEn extends S {
   String get videoFileNotExist => 'Video file does not exist';
 
   @override
+  String get openLocalVideo => 'Open local video';
+
+  @override
+  String get openLocalVideoFailed =>
+      'Could not open the file. Choose another video.';
+
+  @override
   String get cannotOpenVideo => 'Cannot open video';
 
   @override

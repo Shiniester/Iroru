@@ -598,6 +598,7 @@ class VideoPlaybackPanel extends StatefulWidget {
     this.appTabIndex = appVideoTabIndex,
     this.allowAutomaticFullscreen = true,
     this.savePositionOnSourceChange = false,
+    this.writePlaybackHistory = true,
     this.sessionFactory,
     this.platform,
     this.prepareStream,
@@ -622,6 +623,7 @@ class VideoPlaybackPanel extends StatefulWidget {
   final int appTabIndex;
   final bool allowAutomaticFullscreen;
   final bool savePositionOnSourceChange;
+  final bool writePlaybackHistory;
   final VideoPlaybackSessionFactory? sessionFactory;
   final VideoPlayerPlatform? platform;
   final Future<VideoStream> Function(VideoStream, RemoteAssetCancellation)?
@@ -2435,7 +2437,7 @@ class _VideoPlaybackPanelState extends State<VideoPlaybackPanel>
   }
 
   Future<void> _savePosition({bool release = false}) async {
-    if (!_canSavePosition) return;
+    if (!widget.writePlaybackHistory || !_canSavePosition) return;
     if (release) _canSavePosition = false;
     final videoId = widget.savePositionOnSourceChange
         ? _loadedVideoId
@@ -2707,6 +2709,10 @@ class _VideoPlaybackPanelState extends State<VideoPlaybackPanel>
       valueListenable: _session.snapshot,
       builder: (context, snapshot, _) {
         if (_error != null || snapshot.error != null) {
+          final failureText =
+              widget.localPath != null && widget.onOpenSource == null
+              ? S.of(context).openLocalVideoFailed
+              : S.of(context).videoPlaybackFailed;
           return Center(
             child: SingleChildScrollView(
               padding: const EdgeInsets.fromLTRB(8, 52, 8, 4),
@@ -2714,7 +2720,7 @@ class _VideoPlaybackPanelState extends State<VideoPlaybackPanel>
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   Text(
-                    S.of(context).videoPlaybackFailed,
+                    failureText,
                     textAlign: TextAlign.center,
                     style: const TextStyle(color: Colors.white),
                   ),

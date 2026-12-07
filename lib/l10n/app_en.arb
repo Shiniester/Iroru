@@ -1130,6 +1130,14 @@
   "@fileNotExist": { "placeholders": { "title": { "type": "String" } } },
   "cannotPreviewPdfMissingId": "Cannot preview PDF: missing file ID",
   "videoFileNotExist": "Video file does not exist",
+  "openLocalVideo": "Open local video",
+  "@openLocalVideo": {
+    "description": "Action in the video menu that opens the system file picker."
+  },
+  "openLocalVideoFailed": "Could not open the file. Choose another video.",
+  "@openLocalVideoFailed": {
+    "description": "Shown when the file picker fails or returns a file that cannot be opened as a local video."
+  },
   "cannotOpenVideo": "Cannot open video",
   "errorInfo": "Error: {message}",
   "@errorInfo": { "placeholders": { "message": { "type": "String" } } },

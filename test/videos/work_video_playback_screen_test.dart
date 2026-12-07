@@ -28,8 +28,8 @@ import 'package:iroru/src/services/local_history_database.dart';
 import 'package:iroru/src/services/storage_service.dart';
 import 'package:iroru/src/utils/audio_source_headers.dart';
 import 'package:iroru/src/utils/file_tree_utils.dart';
+import 'package:iroru/src/videos/ui/file_video_playback_screen.dart';
 import 'package:iroru/src/videos/ui/video_playback_panel.dart';
-import 'package:iroru/src/videos/ui/work_video_playback_screen.dart';
 import 'package:iroru/src/videos/video_library.dart';
 import 'package:iroru/src/videos/video_models.dart';
 import 'package:iroru/src/videos/video_player_platform.dart';
@@ -101,6 +101,32 @@ class _GatedVideoLibrary extends VideoLibrary {
   }
 }
 
+class _TrackingVideoLibrary extends VideoLibrary {
+  _TrackingVideoLibrary({
+    required super.preferences,
+    required super.historyDatabase,
+  });
+
+  int positionForCount = 0;
+  int savePositionCount = 0;
+
+  @override
+  Duration positionFor(String videoId) {
+    positionForCount++;
+    return super.positionFor(videoId);
+  }
+
+  @override
+  Future<void> savePosition(
+    String videoId,
+    Duration position, {
+    Map<String, Object?> details = const {},
+  }) {
+    savePositionCount++;
+    return super.savePosition(videoId, position, details: details);
+  }
+}
+
 class _PlaybackSession implements VideoPlaybackSession {
   final ValueNotifier<VideoPlaybackSnapshot> _snapshot = ValueNotifier(
     const VideoPlaybackSnapshot(),
@@ -115,6 +141,7 @@ class _PlaybackSession implements VideoPlaybackSession {
   String? lastFilePath;
   Completer<void>? nextStreamLoad;
   final streamPositions = <Duration>[];
+  final filePositions = <Duration>[];
 
   void reportPlaybackError() {
     _snapshot.value = _snapshot.value.copyWith(
@@ -166,6 +193,7 @@ class _PlaybackSession implements VideoPlaybackSession {
   }) async {
     loadFileCount++;
     lastFilePath = path;
+    filePositions.add(position);
     _snapshot.value = _snapshot.value.copyWith(
       position: position,
       buffering: false,
@@ -352,7 +380,7 @@ void main() {
         );
         final s = await S.delegate.load(const Locale('en'));
 
-        Widget workPage() => WorkVideoPlaybackScreen(
+        Widget workPage() => FileVideoPlaybackScreen(
           videoId: workVideoPlaybackId(
             sourceIdentity: workVideoSourceIdentity(
               workId: 42,
@@ -467,7 +495,7 @@ void main() {
         await tester.tap(find.text('Open work video'));
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 350));
-        final workScreen = find.byType(WorkVideoPlaybackScreen);
+        final workScreen = find.byType(FileVideoPlaybackScreen);
         expect(
           find.descendant(
             of: workScreen,
@@ -630,7 +658,7 @@ void main() {
         expect(workSession.pauseCount, greaterThan(0));
         expect(workSession.disposeCount, 0);
         expect(
-          find.byType(WorkVideoPlaybackScreen, skipOffstage: false),
+          find.byType(FileVideoPlaybackScreen, skipOffstage: false),
           findsOneWidget,
         );
 
@@ -663,7 +691,7 @@ void main() {
         );
         expect(catalogSession.pauseCount, greaterThan(0));
         expect(workSession.disposeCount, 0);
-        expect(find.byType(WorkVideoPlaybackScreen), findsOneWidget);
+        expect(find.byType(FileVideoPlaybackScreen), findsOneWidget);
 
         await tester.tap(
           find.descendant(
@@ -698,7 +726,7 @@ void main() {
         );
         await tester.pumpAndSettle();
         final workPageBackButton = find.descendant(
-          of: find.byType(WorkVideoPlaybackScreen),
+          of: find.byType(FileVideoPlaybackScreen),
           matching: find.byType(BackButton),
         );
         expect(workPageBackButton, findsOneWidget);
@@ -846,7 +874,7 @@ void main() {
               ).copyWith(textScaler: const TextScaler.linear(2)),
               child: child!,
             ),
-            home: WorkVideoPlaybackScreen(
+            home: FileVideoPlaybackScreen(
               videoId: 'work:asmr-one:42:Disc%201%2Fclip.mp4',
               fileIdentity: 'clip.mp4',
               fileName: 'clip.mp4',
@@ -922,6 +950,122 @@ void main() {
     }
   });
 
+  testWidgets(
+    'local file mode reuses its session in fullscreen and skips video history',
+    (tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      try {
+        tester.view
+          ..physicalSize = const Size(640, 720)
+          ..devicePixelRatio = 1;
+        SharedPreferences.setMockInitialValues({});
+        const mediaChannel = MethodChannel('test/file-video-local-platform');
+        const pipChannel = MethodChannel('test/file-video-local-pip');
+        final messenger =
+            TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+        messenger.setMockMethodCallHandler(mediaChannel, (call) async {
+          if (call.method == 'initialize') {
+            return {'brightness': false, 'pictureInPicture': false};
+          }
+          return null;
+        });
+        messenger.setMockMethodCallHandler(pipChannel, (_) async => null);
+        messenger.setMockMethodCallHandler(
+          SystemChannels.platform,
+          (_) async => null,
+        );
+        addTearDown(() {
+          messenger.setMockMethodCallHandler(mediaChannel, null);
+          messenger.setMockMethodCallHandler(pipChannel, null);
+          messenger.setMockMethodCallHandler(SystemChannels.platform, null);
+        });
+
+        final historyDatabase = FakeLocalHistoryDatabase();
+        final s = await S.delegate.load(const Locale('en'));
+        final library = _TrackingVideoLibrary(
+          preferences: await SharedPreferences.getInstance(),
+          historyDatabase: historyDatabase,
+        );
+        await library.initialize();
+        final session = _PlaybackSession();
+        var sessionFactoryCount = 0;
+        final platform = VideoPlayerPlatform(
+          channel: mediaChannel,
+          pictureInPictureChannel: pipChannel,
+          platform: TargetPlatform.android,
+        );
+        const localPath = r'C:\offline\local.mp4';
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [videoLibraryProvider.overrideWith((ref) => library)],
+            child: MaterialApp(
+              locale: const Locale('en'),
+              supportedLocales: S.supportedLocales,
+              localizationsDelegates: S.localizationsDelegates,
+              home: FileVideoPlaybackScreen.localFile(
+                fileName: 'local.mp4',
+                localPath: localPath,
+                sessionFactory: () {
+                  sessionFactoryCount++;
+                  return session;
+                },
+                platform: platform,
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        await tester.runAsync(() async {});
+        await tester.pumpAndSettle();
+
+        expect(sessionFactoryCount, 1);
+        expect(session.loadFileCount, 1);
+        expect(session.lastFilePath, localPath);
+        expect(session.filePositions, [Duration.zero]);
+        expect(session.playCount, 1);
+        expect(library.positionForCount, 0);
+        final player = tester.widget<VideoPlaybackPanel>(
+          find.byType(VideoPlaybackPanel),
+        );
+        expect(player.appTabIndex, appVideoTabIndex);
+        expect(find.text('Root'), findsNothing);
+        expect(find.text('local.mp4'), findsWidgets);
+
+        await tester.tap(
+          find.byKey(const ValueKey('video-fullscreen-control')),
+        );
+        await tester.pumpAndSettle();
+        expect(sessionFactoryCount, 1);
+        expect(session.loadFileCount, 1);
+
+        await session.seek(const Duration(seconds: 17));
+        await tester.pump(const Duration(seconds: 5));
+        expect(library.savePositionCount, 0);
+        expect(
+          historyDatabase.entry(LocalHistoryType.video, player.videoId),
+          isNull,
+        );
+
+        session.reportPlaybackError();
+        await tester.pump();
+        expect(find.text(s.openLocalVideoFailed), findsOneWidget);
+        expect(find.text(s.videoPlaybackFailed), findsNothing);
+        expect(find.text(s.videoOpenSource), findsNothing);
+
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pumpAndSettle();
+        expect(library.savePositionCount, 0);
+        expect(tester.takeException(), isNull);
+      } finally {
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pumpAndSettle();
+        tester.view.reset();
+        debugDefaultTargetPlatformOverride = null;
+      }
+    },
+  );
+
   testWidgets('work playlist switches in place and saves per-video position', (
     tester,
   ) async {
@@ -987,7 +1131,7 @@ void main() {
             locale: const Locale('en'),
             supportedLocales: S.supportedLocales,
             localizationsDelegates: S.localizationsDelegates,
-            home: WorkVideoPlaybackScreen(
+            home: FileVideoPlaybackScreen(
               videoId: 'A',
               fileIdentity: 'Disc 1/A.mp4',
               fileName: 'A.mp4',
@@ -1180,7 +1324,7 @@ void main() {
             locale: const Locale('en'),
             supportedLocales: S.supportedLocales,
             localizationsDelegates: S.localizationsDelegates,
-            home: WorkVideoPlaybackScreen(
+            home: FileVideoPlaybackScreen(
               videoId: 'A',
               fileIdentity: 'Disc 1/A.mp4',
               fileName: 'A.mp4',
@@ -1245,7 +1389,7 @@ void main() {
             locale: const Locale('en'),
             supportedLocales: S.supportedLocales,
             localizationsDelegates: S.localizationsDelegates,
-            home: WorkVideoPlaybackScreen(
+            home: FileVideoPlaybackScreen(
               videoId: 'C',
               fileIdentity: 'Disc 1/C.mp4',
               fileName: 'C.mp4',
@@ -1358,7 +1502,7 @@ void main() {
                     onPressed: () => unawaited(
                       Navigator.of(context).push<void>(
                         MaterialPageRoute<void>(
-                          builder: (_) => WorkVideoPlaybackScreen(
+                          builder: (_) => FileVideoPlaybackScreen(
                             videoId: 'A',
                             fileIdentity: 'Disc 1/A.mp4',
                             fileName: 'A.mp4',
@@ -1389,7 +1533,7 @@ void main() {
           find.byKey(const ValueKey('work-video-playlist-Disc 1/B.mp4')),
         );
         await tester.pump();
-        final screen = find.byType(WorkVideoPlaybackScreen);
+        final screen = find.byType(FileVideoPlaybackScreen);
         Navigator.of(tester.element(screen)).pop();
         await tester.pump();
         expect(screen, findsOneWidget);
@@ -1564,7 +1708,7 @@ void main() {
         );
         expect(videoRow, findsOneWidget);
         await tester.tap(videoRow);
-        final screen = find.byType(WorkVideoPlaybackScreen);
+        final screen = find.byType(FileVideoPlaybackScreen);
         for (var frame = 0; frame < 100 && screen.evaluate().isEmpty; frame++) {
           await tester.runAsync(
             () => Future<void>.delayed(const Duration(milliseconds: 10)),
@@ -1580,7 +1724,7 @@ void main() {
           ),
           findsOneWidget,
         );
-        final playbackPage = tester.widget<WorkVideoPlaybackScreen>(screen);
+        final playbackPage = tester.widget<FileVideoPlaybackScreen>(screen);
         expect(playbackPage.folderPath, 'Disc 1');
         expect(playbackPage.localPath, videoFile.path);
         expect(nextVideoFile.existsSync(), isTrue);
@@ -1622,7 +1766,7 @@ void main() {
           await tester.pump();
         }
         await tester.pump(const Duration(milliseconds: 350));
-        final reopenedPage = tester.widget<WorkVideoPlaybackScreen>(screen);
+        final reopenedPage = tester.widget<FileVideoPlaybackScreen>(screen);
         expect(positions.positionFor(reopenedPage.videoId), savedPosition);
         expect(tester.takeException(), isNull);
         await tester.pumpWidget(const SizedBox.shrink());
@@ -1680,7 +1824,7 @@ void main() {
             await tester.pump();
           }
           await tester.pump(const Duration(milliseconds: 350));
-          final onlinePage = tester.widget<WorkVideoPlaybackScreen>(screen);
+          final onlinePage = tester.widget<FileVideoPlaybackScreen>(screen);
           expect(onlinePage.localPath, useLocal ? videoFile.path : isNull);
           expect(positions.positionFor(onlinePage.videoId), savedPosition);
           await tester.pumpWidget(const SizedBox.shrink());
@@ -1762,7 +1906,7 @@ void main() {
     expect(videoRow, findsOneWidget);
     await tester.tap(videoRow);
 
-    final screen = find.byType(WorkVideoPlaybackScreen);
+    final screen = find.byType(FileVideoPlaybackScreen);
     for (var frame = 0; frame < 100 && screen.evaluate().isEmpty; frame++) {
       await tester.runAsync(
         () => Future<void>.delayed(const Duration(milliseconds: 10)),
@@ -1771,7 +1915,7 @@ void main() {
     }
     await tester.pump(const Duration(milliseconds: 350));
     expect(screen, findsOneWidget);
-    final playbackPage = tester.widget<WorkVideoPlaybackScreen>(screen);
+    final playbackPage = tester.widget<FileVideoPlaybackScreen>(screen);
     expect(playbackPage.fileName, 'clip.mp4');
     expect(playbackPage.folderPath, '');
     expect(playbackPage.localPath, isNull);
@@ -1815,12 +1959,12 @@ void main() {
     await tester.pump(const Duration(milliseconds: 350));
     expect(screen, findsOneWidget);
     expect(
-      tester.widget<WorkVideoPlaybackScreen>(screen).videoId,
+      tester.widget<FileVideoPlaybackScreen>(screen).videoId,
       playbackPage.videoId,
     );
     expect(
       tester
-          .widget<WorkVideoPlaybackScreen>(screen)
+          .widget<FileVideoPlaybackScreen>(screen)
           .siblingVideos
           .map((video) => FileTreeUtils.itemPath(video.parentPath, video.file)),
       ['clip.mp4', 'next.mkv'],

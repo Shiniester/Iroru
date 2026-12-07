@@ -1,8 +1,12 @@
 import 'dart:async';
+import 'dart:collection' show IterableExtensions;
 
 import 'package:dio/dio.dart';
+import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:path/path.dart' as p;
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../../l10n/app_localizations.dart';
@@ -28,6 +32,7 @@ import '../video_models.dart';
 import '../video_providers.dart';
 import '../video_source_client.dart';
 import '../video_browse_preferences.dart';
+import 'file_video_playback_screen.dart';
 import 'jable_account_screen.dart';
 import 'video_account_screen.dart';
 import 'video_catalog_sort.dart';
@@ -36,6 +41,24 @@ import 'video_details_screen.dart';
 import 'video_downloads_screen.dart';
 import 'video_local_history_screen.dart';
 import 'video_search_screen.dart';
+
+const _localVideoExtensions = {
+  '3gp',
+  'avi',
+  'flv',
+  'm2ts',
+  'm4v',
+  'mkv',
+  'mov',
+  'mp4',
+  'mpeg',
+  'mpg',
+  'mts',
+  'ogv',
+  'ts',
+  'webm',
+  'wmv',
+};
 
 typedef _VideoPageCacheKey = ({
   String sourceKey,
@@ -275,6 +298,7 @@ class _VideoScreenState extends ConsumerState<VideoScreen> {
   String? _loadingUrl;
   String? _pendingAccountReloadUrl;
   ModalRoute<dynamic>? _route;
+  bool _selectingLocalVideo = false;
   final ScrollController _scrollController = ScrollController();
   final ScrollController _stagingScrollController = ScrollController();
   final Map<_VideoPageCacheKey, VideoCatalogPage> _pageCache = {};
@@ -1753,6 +1777,54 @@ class _VideoScreenState extends ConsumerState<VideoScreen> {
     );
   }
 
+  Future<void> _openLocalVideo() async {
+    if (_selectingLocalVideo) return;
+    _selectingLocalVideo = true;
+    final useDocumentPickerWithoutFilter =
+        defaultTargetPlatform == TargetPlatform.iOS;
+    FilePickerResult? selection;
+    try {
+      selection = await FilePicker.platform.pickFiles(
+        type: useDocumentPickerWithoutFilter ? FileType.any : FileType.custom,
+        allowedExtensions: useDocumentPickerWithoutFilter
+            ? null
+            : _localVideoExtensions.toList(),
+        lockParentWindow: true,
+      );
+    } catch (_) {
+      if (mounted && widget.active && _route?.isCurrent != false) {
+        SnackBarUtil.showError(context, S.of(context).openLocalVideoFailed);
+      }
+      return;
+    } finally {
+      _selectingLocalVideo = false;
+    }
+    if (!mounted ||
+        !widget.active ||
+        _route?.isCurrent == false ||
+        selection == null) {
+      return;
+    }
+    final file = selection.files.singleOrNull;
+    final filePath = file?.path;
+    final extension = p.extension(filePath ?? '').toLowerCase();
+    if (file == null ||
+        filePath == null ||
+        extension.isEmpty ||
+        !_localVideoExtensions.contains(extension.substring(1))) {
+      SnackBarUtil.showError(context, S.of(context).openLocalVideoFailed);
+      return;
+    }
+    _pausePlaylistCoverAccess();
+    await pushBottomDockRoute(
+      context,
+      builder: (_) => FileVideoPlaybackScreen.localFile(
+        fileName: file.name,
+        localPath: filePath,
+      ),
+    );
+  }
+
   Future<void> _openDetails(VideoItem video) async {
     _client.cancelBackgroundMirrorProbe();
     _pausePlaylistCoverAccess();
@@ -2554,6 +2626,12 @@ class _VideoScreenState extends ConsumerState<VideoScreen> {
       LibraryDrawerSection(
         title: s.libraryLocal,
         children: [
+          LibraryDrawerTile(
+            key: const ValueKey('video-open-local-file'),
+            icon: Icons.folder_open_outlined,
+            title: s.openLocalVideo,
+            onTap: _openLocalVideo,
+          ),
           LibraryDrawerTile(
             icon: Icons.download_outlined,
             title: s.videoDownloads,

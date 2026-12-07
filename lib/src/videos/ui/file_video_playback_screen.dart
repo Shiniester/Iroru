@@ -74,16 +74,14 @@ class WorkVideoPlaybackSource {
   final String? localPath;
 }
 
-Map<String, Object?> _workVideoHistoryDetails(
-  WorkVideoPlaybackSource source,
-) => {
-  'title': source.fileName,
-  'sourceKey': 'work',
-  'fileIdentity': source.fileIdentity,
-  if (source.folderPath.isNotEmpty) 'folderPath': source.folderPath,
-  if (source.localPath?.isNotEmpty ?? false)
-    'localPath': source.localPath!,
-};
+Map<String, Object?> _workVideoHistoryDetails(WorkVideoPlaybackSource source) =>
+    {
+      'title': source.fileName,
+      'sourceKey': 'work',
+      'fileIdentity': source.fileIdentity,
+      if (source.folderPath.isNotEmpty) 'folderPath': source.folderPath,
+      if (source.localPath?.isNotEmpty ?? false) 'localPath': source.localPath!,
+    };
 
 typedef WorkVideoSiblingResolver =
     Future<WorkVideoPlaybackSource?> Function(
@@ -97,8 +95,11 @@ class WorkVideoPlaybackResolutionError implements Exception {
   final String message;
 }
 
-class WorkVideoPlaybackScreen extends ConsumerStatefulWidget {
-  const WorkVideoPlaybackScreen({
+String _localFileVideoId(String localPath) =>
+    'local-file:${Uri.encodeComponent(localPath)}';
+
+class FileVideoPlaybackScreen extends ConsumerStatefulWidget {
+  const FileVideoPlaybackScreen({
     super.key,
     required this.videoId,
     required this.fileName,
@@ -111,7 +112,23 @@ class WorkVideoPlaybackScreen extends ConsumerStatefulWidget {
     this.sessionFactory,
     this.platform,
     this.appTabIndex = appAudioTabIndex,
-  });
+  }) : _isLocalFile = false;
+
+  FileVideoPlaybackScreen.localFile({
+    super.key,
+    required this.fileName,
+    required String localPath,
+    this.sessionFactory,
+    this.platform,
+  }) : videoId = _localFileVideoId(localPath),
+       folderPath = '',
+       fileIdentity = null,
+       streams = const [],
+       localPath = localPath,
+       siblingVideos = const [],
+       resolveSibling = null,
+       appTabIndex = appVideoTabIndex,
+       _isLocalFile = true;
 
   final String videoId;
   final String fileName;
@@ -124,14 +141,15 @@ class WorkVideoPlaybackScreen extends ConsumerStatefulWidget {
   final VideoPlaybackSessionFactory? sessionFactory;
   final VideoPlayerPlatform? platform;
   final int appTabIndex;
+  final bool _isLocalFile;
 
   @override
-  ConsumerState<WorkVideoPlaybackScreen> createState() =>
-      _WorkVideoPlaybackScreenState();
+  ConsumerState<FileVideoPlaybackScreen> createState() =>
+      _FileVideoPlaybackScreenState();
 }
 
-class _WorkVideoPlaybackScreenState
-    extends ConsumerState<WorkVideoPlaybackScreen> {
+class _FileVideoPlaybackScreenState
+    extends ConsumerState<FileVideoPlaybackScreen> {
   static const _playlistRowExtent = 64.0;
 
   final _playerKey = GlobalKey();
@@ -190,7 +208,7 @@ class _WorkVideoPlaybackScreenState
   }
 
   @override
-  void didUpdateWidget(WorkVideoPlaybackScreen oldWidget) {
+  void didUpdateWidget(FileVideoPlaybackScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.videoId != widget.videoId ||
         oldWidget.fileIdentity != widget.fileIdentity ||
@@ -261,22 +279,28 @@ class _WorkVideoPlaybackScreenState
     BuildContext context, {
     required double initialVolume,
   }) {
+    final writePlaybackHistory = !widget._isLocalFile;
     final player = VideoPlaybackPanel(
       key: _playerKey,
       videoId: _current.videoId,
       library: _library,
       title: _current.fileName,
-      historyDetails: _workVideoHistoryDetails(_current),
+      historyDetails: writePlaybackHistory
+          ? _workVideoHistoryDetails(_current)
+          : const {},
       autoPlayOnStart: true,
       streams: _current.streams,
       localPath: _current.localPath,
-      initialPosition: _library.positionFor(_current.videoId),
+      initialPosition: writePlaybackHistory
+          ? _library.positionFor(_current.videoId)
+          : Duration.zero,
       initialVolume: initialVolume,
       sessionFactory: widget.sessionFactory,
       platform: widget.platform,
       appTabIndex: widget.appTabIndex,
       allowAutomaticFullscreen: false,
-      savePositionOnSourceChange: true,
+      savePositionOnSourceChange: writePlaybackHistory,
+      writePlaybackHistory: writePlaybackHistory,
       onFullscreenChanged: _setFullscreen,
     );
 
@@ -344,16 +368,17 @@ class _WorkVideoPlaybackScreenState
                     style: Theme.of(context).textTheme.titleMedium,
                   ),
                 ),
-                Text(
-                  _current.folderPath.isEmpty
-                      ? S.of(context).rootDirectory
-                      : _current.folderPath,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                if (!widget._isLocalFile)
+                  Text(
+                    _current.folderPath.isEmpty
+                        ? S.of(context).rootDirectory
+                        : _current.folderPath,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                      color: Theme.of(context).colorScheme.onSurfaceVariant,
+                    ),
                   ),
-                ),
               ],
             ),
           ),

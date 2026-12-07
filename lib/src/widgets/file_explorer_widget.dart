@@ -48,7 +48,7 @@ import 'manual_subtitle_load_flow.dart';
 import 'text_preview_screen.dart';
 import 'pdf_preview_screen.dart';
 import 'responsive_dialog.dart';
-import '../videos/ui/work_video_playback_screen.dart';
+import '../videos/ui/file_video_playback_screen.dart';
 import '../videos/video_models.dart';
 
 final _log = LogService.instance;
@@ -949,7 +949,7 @@ class _FileExplorerWidgetState extends ConsumerState<FileExplorerWidget> {
     );
     await pushBottomDockRoute(
       context,
-      builder: (_) => WorkVideoPlaybackScreen(
+      builder: (_) => FileVideoPlaybackScreen(
         videoId: resolvedSource.videoId,
         fileIdentity: resolvedSource.fileIdentity,
         fileName: resolvedSource.fileName,

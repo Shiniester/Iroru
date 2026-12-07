@@ -854,6 +854,8 @@
   "fileNotExist": "ファイルが存在しません：{title}",
   "cannotPreviewPdfMissingId": "PDFをプレビューできません：ファイルIDが不足",
   "videoFileNotExist": "動画ファイルが存在しません",
+  "openLocalVideo": "ローカル動画を開く",
+  "openLocalVideoFailed": "ファイルを開けませんでした。別の動画を選択してください。",
   "cannotOpenVideo": "動画を開けません",
   "errorInfo": "エラー情報: {message}",
   "installVideoPlayerApp": "動画プレーヤーアプリをインストールしてください（VLC、MX Playerなど）",
