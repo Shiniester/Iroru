@@ -404,7 +404,7 @@ jobs:
     needs: native-audio-darwin
     runs-on: macos-15
     concurrency:
-      group: apple-macos-runner
+      group: apple-macos-runner-${{ github.workflow }}
       cancel-in-progress: false
       queue: max
     steps:
@@ -465,7 +465,7 @@ jobs:
     needs: [native-audio-darwin, ios-verify]
     runs-on: macos-15
     concurrency:
-      group: apple-macos-runner
+      group: apple-macos-runner-${{ github.workflow }}
       cancel-in-progress: false
       queue: max
     steps:
@@ -530,7 +530,7 @@ jobs:
     needs: [native-audio-darwin, ios-build]
     runs-on: macos-15
     concurrency:
-      group: apple-macos-runner
+      group: apple-macos-runner-${{ github.workflow }}
       cancel-in-progress: false
       queue: max
     steps:
