@@ -521,7 +521,7 @@ jobs:
 
   ios-build:
     name: iOS Build (Unsigned)
-    needs: [prepare, native-audio-darwin]
+    needs: [prepare, native-audio-darwin, ios-verify]
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v6
@@ -573,7 +573,7 @@ jobs:
 
   macos:
     name: macOS Build
-    needs: [prepare, native-audio-darwin]
+    needs: [prepare, native-audio-darwin, ios-build]
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v6

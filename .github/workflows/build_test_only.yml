@@ -458,7 +458,7 @@ jobs:
   ios-build:
     name: iOS IPA Build
     if: ${{ !inputs.native_audio_only && !inputs.native_audio_darwin_only && !inputs.native_audio_android_only }}
-    needs: native-audio-darwin
+    needs: [native-audio-darwin, ios-verify]
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v6
@@ -519,7 +519,7 @@ jobs:
   macos:
     name: macOS Build
     if: ${{ !inputs.native_audio_only && !inputs.native_audio_darwin_only && !inputs.native_audio_android_only }}
-    needs: native-audio-darwin
+    needs: [native-audio-darwin, ios-build]
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v6
