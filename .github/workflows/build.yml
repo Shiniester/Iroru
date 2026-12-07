@@ -458,7 +458,7 @@ jobs:
   ios-verify:
     name: iOS Simulator Verification
     needs: [prepare, native-audio-darwin]
-    runs-on: macos-latest
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v6
         with:
@@ -522,7 +522,7 @@ jobs:
   ios-build:
     name: iOS Build (Unsigned)
     needs: [prepare, native-audio-darwin]
-    runs-on: macos-latest
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v6
         with:
@@ -574,7 +574,7 @@ jobs:
   macos:
     name: macOS Build
     needs: [prepare, native-audio-darwin]
-    runs-on: macos-latest
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v6
         with:

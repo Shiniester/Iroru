@@ -34,6 +34,11 @@ build = (WORKFLOWS / "build.yml").read_text(encoding="utf-8")
 android = (WORKFLOWS / "build_android.yml").read_text(encoding="utf-8")
 beta = (WORKFLOWS / "build_android_beta.yml").read_text(encoding="utf-8")
 release_on_push = (WORKFLOWS / "release_on_push.yml").read_text(encoding="utf-8")
+build_test_only = (WORKFLOWS / "build_test_only.yml").read_text(encoding="utf-8")
+
+for workflow in (build, build_test_only):
+    assert "runs-on: macos-latest" not in workflow
+    assert workflow.count("runs-on: macos-15") == 3
 
 for workflow in (build, android, beta):
     assert workflow.count("--target-platform android-arm64 --split-per-abi") == 1
