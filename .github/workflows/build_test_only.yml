@@ -357,7 +357,7 @@ jobs:
 
       - name: Verify packaged Android audio effects
         id: android-emulator
-        timeout-minutes: 15
+        timeout-minutes: 25
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 35

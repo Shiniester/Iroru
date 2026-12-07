@@ -170,7 +170,7 @@ assert "windows_only: true" in job(build, "native-audio-windows")
 
 android_verify = job(build, "android-verify")
 assert "arch: x86_64" in android_verify
-assert "timeout-minutes: 15" in android_verify
+assert "timeout-minutes: 25" in android_verify
 assert "run_android_emulator_test.sh" in android_verify
 assert "--dart-define=KIKOFLU_PERFORMANCE=true integration_test/android_audio_verification.dart" in android_verify
 assert "android-emulator-diagnostics" in android_verify
@@ -178,6 +178,8 @@ assert "always() && steps.android-emulator-tests.outcome == 'failure'" in androi
 assert "${{ runner.temp }}/android-emulator-diagnostics/" in android_verify
 emulator_script = re.search(r"(?ms)^          script: >-\n(.*?)(?=^      - name:)", android_verify)
 assert emulator_script and len([line for line in emulator_script.group(1).splitlines() if line.strip()]) == 1
+android_emulator_test = job(build_test_only, "android-emulator-verify")
+assert "timeout-minutes: 25" in android_emulator_test
 
 release = job(build, "release")
 for required_job in ("android", "android-verify", "windows", "ios-verify", "ios-build", "macos", "linux"):
