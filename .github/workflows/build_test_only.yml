@@ -403,6 +403,10 @@ jobs:
     if: ${{ !inputs.native_audio_only && !inputs.native_audio_darwin_only && !inputs.native_audio_android_only }}
     needs: native-audio-darwin
     runs-on: macos-15
+    concurrency:
+      group: apple-macos-runner
+      cancel-in-progress: false
+      queue: max
     steps:
       - uses: actions/checkout@v6
 
@@ -460,6 +464,10 @@ jobs:
     if: ${{ !inputs.native_audio_only && !inputs.native_audio_darwin_only && !inputs.native_audio_android_only }}
     needs: [native-audio-darwin, ios-verify]
     runs-on: macos-15
+    concurrency:
+      group: apple-macos-runner
+      cancel-in-progress: false
+      queue: max
     steps:
       - uses: actions/checkout@v6
 
@@ -521,6 +529,10 @@ jobs:
     if: ${{ !inputs.native_audio_only && !inputs.native_audio_darwin_only && !inputs.native_audio_android_only }}
     needs: [native-audio-darwin, ios-build]
     runs-on: macos-15
+    concurrency:
+      group: apple-macos-runner
+      cancel-in-progress: false
+      queue: max
     steps:
       - uses: actions/checkout@v6
 

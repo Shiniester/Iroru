@@ -459,6 +459,10 @@ jobs:
     name: iOS Simulator Verification
     needs: [prepare, native-audio-darwin]
     runs-on: macos-15
+    concurrency:
+      group: apple-macos-runner
+      cancel-in-progress: false
+      queue: max
     steps:
       - uses: actions/checkout@v6
         with:
@@ -523,6 +527,10 @@ jobs:
     name: iOS Build (Unsigned)
     needs: [prepare, native-audio-darwin, ios-verify]
     runs-on: macos-15
+    concurrency:
+      group: apple-macos-runner
+      cancel-in-progress: false
+      queue: max
     steps:
       - uses: actions/checkout@v6
         with:
@@ -575,6 +583,10 @@ jobs:
     name: macOS Build
     needs: [prepare, native-audio-darwin, ios-build]
     runs-on: macos-15
+    concurrency:
+      group: apple-macos-runner
+      cancel-in-progress: false
+      queue: max
     steps:
       - uses: actions/checkout@v6
         with:

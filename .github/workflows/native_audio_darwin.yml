@@ -21,6 +21,10 @@ jobs:
   build:
     name: Build iOS and macOS libmpv frameworks
     runs-on: macos-15
+    concurrency:
+      group: apple-macos-runner
+      cancel-in-progress: false
+      queue: max
     steps:
       - name: Validate selected commit
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.commit_sha != '' }}

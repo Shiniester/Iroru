@@ -39,12 +39,18 @@ build_test_only = (WORKFLOWS / "build_test_only.yml").read_text(encoding="utf-8"
 for workflow in (build, build_test_only):
     assert "runs-on: macos-latest" not in workflow
     assert workflow.count("runs-on: macos-15") == 3
+    assert workflow.count("group: apple-macos-runner") == 3
     assert "needs: [prepare, native-audio-darwin, ios-verify]" in workflow or (
         "needs: [native-audio-darwin, ios-verify]" in workflow
     )
     assert "needs: [prepare, native-audio-darwin, ios-build]" in workflow or (
         "needs: [native-audio-darwin, ios-build]" in workflow
     )
+
+native_audio_darwin = (WORKFLOWS / "native_audio_darwin.yml").read_text(
+    encoding="utf-8"
+)
+assert "group: apple-macos-runner" in native_audio_darwin
 
 for workflow in (build, android, beta):
     assert workflow.count("--target-platform android-arm64 --split-per-abi") == 1
