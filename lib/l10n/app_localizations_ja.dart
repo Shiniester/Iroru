@@ -2530,10 +2530,25 @@ class SJa extends S {
   String get videoFileNotExist => '動画ファイルが存在しません';
 
   @override
+  String get localVideos => 'ローカル動画';
+
+  @override
   String get openLocalVideo => 'ローカル動画を開く';
 
   @override
   String get openLocalVideoFailed => 'ファイルを開けませんでした。別の動画を選択してください。';
+
+  @override
+  String get selectLocalVideoFolder => 'フォルダを選択';
+
+  @override
+  String get changeLocalVideoFolder => 'フォルダを変更';
+
+  @override
+  String get localVideoFolderFailed => 'フォルダを読み込めませんでした。選び直してください。';
+
+  @override
+  String get noLocalVideos => '選択したフォルダに動画がありません。';
 
   @override
   String get cannotOpenVideo => '動画を開けません';

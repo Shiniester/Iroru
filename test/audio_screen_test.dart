@@ -534,7 +534,7 @@ LibraryDrawerTile _browseTile(WidgetTester tester, String title) {
   ].firstWhere((tile) => tile.title == title);
 }
 
-void _advancedSearch(WidgetTester tester) => _library(tester).onSearch();
+void _advancedSearch(WidgetTester tester) => _library(tester).onSearch!();
 
 class _AuthenticatedAudio extends AuthNotifier {
   _AuthenticatedAudio({String host = 'https://api.asmr-200.com'})

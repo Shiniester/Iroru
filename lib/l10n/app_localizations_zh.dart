@@ -2523,10 +2523,25 @@ class SZh extends S {
   String get videoFileNotExist => '视频文件不存在';
 
   @override
+  String get localVideos => '本地视频';
+
+  @override
   String get openLocalVideo => '打开本地视频';
 
   @override
   String get openLocalVideoFailed => '无法打开文件。请选择其他视频。';
+
+  @override
+  String get selectLocalVideoFolder => '选择文件夹';
+
+  @override
+  String get changeLocalVideoFolder => '更换文件夹';
+
+  @override
+  String get localVideoFolderFailed => '无法读取文件夹。请重新选择。';
+
+  @override
+  String get noLocalVideos => '所选文件夹中没有视频。';
 
   @override
   String get cannotOpenVideo => '无法打开视频';
@@ -7544,10 +7559,25 @@ class SZhHant extends SZh {
   String get videoFileNotExist => '影片檔案不存在';
 
   @override
+  String get localVideos => '本機影片';
+
+  @override
   String get openLocalVideo => '開啟本機影片';
 
   @override
   String get openLocalVideoFailed => '無法開啟檔案。請選擇其他影片。';
+
+  @override
+  String get selectLocalVideoFolder => '選擇資料夾';
+
+  @override
+  String get changeLocalVideoFolder => '更換資料夾';
+
+  @override
+  String get localVideoFolderFailed => '無法讀取資料夾。請重新選擇。';
+
+  @override
+  String get noLocalVideos => '所選資料夾中沒有影片。';
 
   @override
   String get cannotOpenVideo => '無法開啟影片';

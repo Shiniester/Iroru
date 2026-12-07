@@ -6,6 +6,7 @@ import CFNetwork
 class AppDelegate: FlutterAppDelegate {
   private var appearanceChannel: FlutterMethodChannel?
   private var appearanceObservation: NSKeyValueObservation?
+  private var localVideoFolderBridge: LocalVideoFolderBridge?
 
   override func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
     return true
@@ -16,6 +17,7 @@ class AppDelegate: FlutterAppDelegate {
     FloatingLyricPlugin.register(with: controller.registrar(forPlugin: "FloatingLyricPlugin"))
     setupSystemProxyBridge(controller: controller)
     setupAppearanceBridge(controller: controller)
+    localVideoFolderBridge = LocalVideoFolderBridge(controller: controller)
     super.applicationDidFinishLaunching(notification)
   }
 

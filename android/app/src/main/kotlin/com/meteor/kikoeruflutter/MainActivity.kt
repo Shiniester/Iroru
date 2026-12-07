@@ -23,6 +23,7 @@ class MainActivity : AudioServiceActivity() {
     private var floatingLyricPlugin: FloatingLyricPlugin? = null
     private var audioHapticsBridge: AudioHapticsBridge? = null
     private var subtitleDirectoryPicker: SubtitleDirectoryPicker? = null
+    private var localVideoFolderBridge: LocalVideoFolderBridge? = null
     private var missavBrowserBridge: MissavBrowserBridge? = null
     private var jableBrowserBridge: JableBrowserBridge? = null
     private var videoPlayerBridge: VideoPlayerBridge? = null
@@ -53,6 +54,10 @@ class MainActivity : AudioServiceActivity() {
             messenger = flutterEngine.dartExecutor.binaryMessenger
         )
         subtitleDirectoryPicker = SubtitleDirectoryPicker(
+            activity = this,
+            messenger = flutterEngine.dartExecutor.binaryMessenger
+        )
+        localVideoFolderBridge = LocalVideoFolderBridge(
             activity = this,
             messenger = flutterEngine.dartExecutor.binaryMessenger
         )
@@ -208,6 +213,9 @@ class MainActivity : AudioServiceActivity() {
         if (subtitleDirectoryPicker?.handleActivityResult(requestCode, resultCode, data) == true) {
             return
         }
+        if (localVideoFolderBridge?.handleActivityResult(requestCode, resultCode, data) == true) {
+            return
+        }
         super.onActivityResult(requestCode, resultCode, data)
     }
 
@@ -236,6 +244,8 @@ class MainActivity : AudioServiceActivity() {
         audioHapticsBridge = null
         subtitleDirectoryPicker?.dispose()
         subtitleDirectoryPicker = null
+        localVideoFolderBridge?.dispose()
+        localVideoFolderBridge = null
         missavBrowserBridge?.dispose()
         missavBrowserBridge = null
         jableBrowserBridge?.dispose()

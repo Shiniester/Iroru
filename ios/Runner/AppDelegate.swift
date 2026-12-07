@@ -11,6 +11,7 @@ import CoreHaptics
   private var floatingLyricManager: FloatingLyricManager?
   private var audioHapticsBridge: AudioHapticsBridge?
   private var videoPlayerBridge: VideoPlayerBridge?
+  private var localVideoFolderBridge: LocalVideoFolderBridge?
   private let screenAwakeRequests = ScreenAwakeRequests()
 
   override func application(
@@ -21,6 +22,7 @@ import CoreHaptics
     floatingLyricManager = FloatingLyricManager(controller: controller)
     audioHapticsBridge = AudioHapticsBridge(controller: controller)
     videoPlayerBridge = VideoPlayerBridge(controller: controller, screenAwake: screenAwakeRequests)
+    localVideoFolderBridge = LocalVideoFolderBridge(controller: controller)
 
     let screenAwakeChannel = FlutterMethodChannel(
       name: "com.meteor.kikoeruflutter/screen_awake",

@@ -4726,6 +4726,12 @@ abstract class S {
   /// **'Video file does not exist'**
   String get videoFileNotExist;
 
+  /// No description provided for @localVideos.
+  ///
+  /// In en, this message translates to:
+  /// **'Local videos'**
+  String get localVideos;
+
   /// Action in the video menu that opens the system file picker.
   ///
   /// In en, this message translates to:
@@ -4737,6 +4743,30 @@ abstract class S {
   /// In en, this message translates to:
   /// **'Could not open the file. Choose another video.'**
   String get openLocalVideoFailed;
+
+  /// No description provided for @selectLocalVideoFolder.
+  ///
+  /// In en, this message translates to:
+  /// **'Choose folder'**
+  String get selectLocalVideoFolder;
+
+  /// No description provided for @changeLocalVideoFolder.
+  ///
+  /// In en, this message translates to:
+  /// **'Change folder'**
+  String get changeLocalVideoFolder;
+
+  /// No description provided for @localVideoFolderFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not read the folder. Choose a folder again.'**
+  String get localVideoFolderFailed;
+
+  /// No description provided for @noLocalVideos.
+  ///
+  /// In en, this message translates to:
+  /// **'No videos in this folder.'**
+  String get noLocalVideos;
 
   /// No description provided for @cannotOpenVideo.
   ///

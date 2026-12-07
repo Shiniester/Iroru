@@ -6,7 +6,6 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:path/path.dart' as p;
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../../l10n/app_localizations.dart';
@@ -24,6 +23,7 @@ import '../../providers/works_provider.dart';
 import '../../services/storage_service.dart';
 import '../jable_client.dart';
 import '../jable_verification.dart';
+import '../local_video_folder.dart';
 import '../missav_client.dart';
 import '../missav_verification.dart';
 import '../video_downloads.dart';
@@ -34,6 +34,7 @@ import '../video_source_client.dart';
 import '../video_browse_preferences.dart';
 import 'file_video_playback_screen.dart';
 import 'jable_account_screen.dart';
+import 'local_videos_view.dart';
 import 'video_account_screen.dart';
 import 'video_catalog_sort.dart';
 import 'video_collection_view.dart';
@@ -41,24 +42,6 @@ import 'video_details_screen.dart';
 import 'video_downloads_screen.dart';
 import 'video_local_history_screen.dart';
 import 'video_search_screen.dart';
-
-const _localVideoExtensions = {
-  '3gp',
-  'avi',
-  'flv',
-  'm2ts',
-  'm4v',
-  'mkv',
-  'mov',
-  'mp4',
-  'mpeg',
-  'mpg',
-  'mts',
-  'ogv',
-  'ts',
-  'webm',
-  'wmv',
-};
 
 typedef _VideoPageCacheKey = ({
   String sourceKey,
@@ -299,6 +282,8 @@ class _VideoScreenState extends ConsumerState<VideoScreen> {
   String? _pendingAccountReloadUrl;
   ModalRoute<dynamic>? _route;
   bool _selectingLocalVideo = false;
+  bool _showingLocalVideos = false;
+  final _localVideosKey = GlobalKey<LocalVideosViewState>();
   final ScrollController _scrollController = ScrollController();
   final ScrollController _stagingScrollController = ScrollController();
   final Map<_VideoPageCacheKey, VideoCatalogPage> _pageCache = {};
@@ -381,6 +366,7 @@ class _VideoScreenState extends ConsumerState<VideoScreen> {
   void _syncBackgroundMirrorProbe() {
     if (mounted &&
         widget.active &&
+        !_showingLocalVideos &&
         _sourceKey == 'missav' &&
         _route?.isCurrent == true &&
         _page != null &&
@@ -465,6 +451,7 @@ class _VideoScreenState extends ConsumerState<VideoScreen> {
 
   Future<void> _selectSource(String sourceKey) async {
     if (!videoSourceOptions.any((source) => source.key == sourceKey)) return;
+    _leaveLocalVideos();
     if (ref.read(videoSelectedSourceProvider) != sourceKey) {
       ref.read(videoSelectedSourceProvider.notifier).state = sourceKey;
     }
@@ -1378,6 +1365,7 @@ class _VideoScreenState extends ConsumerState<VideoScreen> {
   Future<void> _openCatalog(VideoLink link) {
     final isMetadataLink = _isMetadataLink(link);
     if (isMetadataLink) return _search(initialFilters: [link]);
+    _leaveLocalVideos();
     return _loadUrl(link.url);
   }
 
@@ -1390,6 +1378,7 @@ class _VideoScreenState extends ConsumerState<VideoScreen> {
   String get _defaultCatalogUrl => _sourceClient.defaultCatalogUrl;
 
   void _selectRecommendations() {
+    _leaveLocalVideos();
     _openRecommendations(refresh: _recommendationsActive);
   }
 
@@ -1777,6 +1766,19 @@ class _VideoScreenState extends ConsumerState<VideoScreen> {
     );
   }
 
+  void _selectLocalVideos() {
+    if (_showingLocalVideos) return;
+    _client.cancelBackgroundMirrorProbe();
+    _pausePlaylistCoverAccess();
+    setState(() => _showingLocalVideos = true);
+  }
+
+  void _leaveLocalVideos() {
+    if (!_showingLocalVideos) return;
+    setState(() => _showingLocalVideos = false);
+    _syncBackgroundMirrorProbe();
+  }
+
   Future<void> _openLocalVideo() async {
     if (_selectingLocalVideo) return;
     _selectingLocalVideo = true;
@@ -1788,7 +1790,7 @@ class _VideoScreenState extends ConsumerState<VideoScreen> {
         type: useDocumentPickerWithoutFilter ? FileType.any : FileType.custom,
         allowedExtensions: useDocumentPickerWithoutFilter
             ? null
-            : _localVideoExtensions.toList(),
+            : localVideoExtensions.toList(),
         lockParentWindow: true,
       );
     } catch (_) {
@@ -1807,21 +1809,19 @@ class _VideoScreenState extends ConsumerState<VideoScreen> {
     }
     final file = selection.files.singleOrNull;
     final filePath = file?.path;
-    final extension = p.extension(filePath ?? '').toLowerCase();
-    if (file == null ||
-        filePath == null ||
-        extension.isEmpty ||
-        !_localVideoExtensions.contains(extension.substring(1))) {
+    if (file == null || filePath == null || !isLocalVideoFile(filePath)) {
       SnackBarUtil.showError(context, S.of(context).openLocalVideoFailed);
       return;
     }
+    await _playLocalVideo(file.name, filePath);
+  }
+
+  Future<void> _playLocalVideo(String name, String path) {
     _pausePlaylistCoverAccess();
-    await pushBottomDockRoute(
+    return pushBottomDockRoute(
       context,
-      builder: (_) => FileVideoPlaybackScreen.localFile(
-        fileName: file.name,
-        localPath: filePath,
-      ),
+      builder: (_) =>
+          FileVideoPlaybackScreen.localFile(fileName: name, localPath: path),
     );
   }
 
@@ -2037,6 +2037,7 @@ class _VideoScreenState extends ConsumerState<VideoScreen> {
   }
 
   Future<void> _openCollection(String key) {
+    _leaveLocalVideos();
     if (_sourceKey == 'jable') {
       if (key != 'favorites') return Future<void>.value();
       return _loadUrl(JableAccount.favoritesUrl, collectionKey: 'favorites');
@@ -2526,7 +2527,7 @@ class _VideoScreenState extends ConsumerState<VideoScreen> {
   List<Widget> _drawer(LayoutType layoutType) {
     final s = S.of(context);
     final catalogLinks = _approvedCatalogLinks(s);
-    final displayedPage = _page;
+    final displayedPage = _showingLocalVideos ? null : _page;
     final displayedPath = displayedPage == null
         ? null
         : _catalogPath(displayedPage.url);
@@ -2618,7 +2619,8 @@ class _VideoScreenState extends ConsumerState<VideoScreen> {
             LibraryDrawerTile(
               icon: Icons.thumb_up_alt_outlined,
               title: s.videoRecommendedForYou,
-              selected: _isDisplayedRecommendationPage(s),
+              selected:
+                  !_showingLocalVideos && _isDisplayedRecommendationPage(s),
               onTap: _selectRecommendations,
             ),
         ],
@@ -2627,10 +2629,27 @@ class _VideoScreenState extends ConsumerState<VideoScreen> {
         title: s.libraryLocal,
         children: [
           LibraryDrawerTile(
-            key: const ValueKey('video-open-local-file'),
-            icon: Icons.folder_open_outlined,
-            title: s.openLocalVideo,
-            onTap: _openLocalVideo,
+            key: const ValueKey('video-local-videos'),
+            icon: Icons.video_library_outlined,
+            title: s.localVideos,
+            selected: _showingLocalVideos,
+            onTap: _selectLocalVideos,
+            children: [
+              if (_showingLocalVideos) ...[
+                LibraryDrawerTile(
+                  key: const ValueKey('video-open-local-file'),
+                  icon: Icons.insert_drive_file_outlined,
+                  title: s.openLocalVideo,
+                  onTap: _openLocalVideo,
+                ),
+                LibraryDrawerTile(
+                  key: const ValueKey('video-change-local-folder'),
+                  icon: Icons.folder_open_outlined,
+                  title: s.changeLocalVideoFolder,
+                  onTap: () => _localVideosKey.currentState?.changeFolder(),
+                ),
+              ],
+            ],
           ),
           LibraryDrawerTile(
             icon: Icons.download_outlined,
@@ -3090,22 +3109,29 @@ class _VideoScreenState extends ConsumerState<VideoScreen> {
       }
     });
     final layoutType = ref.watch(videoBrowseLayoutProvider);
-    final title = _displayedPageTitle(s);
+    final displayedPage = _showingLocalVideos ? null : _page;
     final page = LibraryPageScaffold(
-      title: title,
+      title: _showingLocalVideos ? s.localVideos : _displayedPageTitle(s),
       searchHint: s.videoSearchHint,
-      onSearch: () => _search(),
+      onSearch: _showingLocalVideos ? null : () => _search(),
       drawerChildren: _drawer(layoutType),
       deferDrawerActions: widget.active,
-      body: _content(s, layoutType),
-      floatingActionButton: _page != null && _isPlaylistPage(_page!)
+      body: _showingLocalVideos
+          ? LocalVideosView(
+              key: _localVideosKey,
+              layoutType: layoutType,
+              onOpen: (video) => _playLocalVideo(video.name, video.path),
+            )
+          : _content(s, layoutType),
+      floatingActionButton:
+          displayedPage != null && _isPlaylistPage(displayedPage)
           ? FloatingActionButton.extended(
               heroTag: 'video-create-playlist',
               onPressed: () => unawaited(_showPlaylistNameDialog()),
               icon: const Icon(Icons.add),
               label: Text(s.videoCreatePlaylist),
             )
-          : _page != null && _isWatchHistoryPage(_page!)
+          : displayedPage != null && _isWatchHistoryPage(displayedPage)
           ? FloatingActionButton.extended(
               heroTag: 'video-clear-watch-history',
               onPressed: () => unawaited(_confirmClearWatchHistory()),

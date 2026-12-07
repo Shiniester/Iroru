@@ -204,8 +204,16 @@ A saved copy of a video for playback without access to its Video Source.
 _Avoid_: Video Source Favorite, playback buffer
 
 **Local Video (本地视频)**:
-A video file the user selects from device storage to play in Iroru.
+A video file on the device that Iroru can open for playback.
 _Avoid_: Video Download
+
+**Local Videos Screen (本地视频页)**:
+The page that lists Local Videos from the selected folder and its subfolders.
+It uses the shared Video Collection Layout. The video sidebar shows its options
+under the selected Local Videos entry. Open Local Video opens an individual file.
+
+**Local Video Thumbnail (本地视频缩略图)**:
+A still frame from a Local Video shown on its card.
 
 **Simultaneous Audio and Video Playback (音声与视频同时播放)**:
 Playing an audio track and a video at the same time, each with independently

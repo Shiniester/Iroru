@@ -19,6 +19,7 @@ import 'package:iroru/src/providers/audio_provider.dart';
 import 'package:iroru/src/providers/works_provider.dart';
 import 'package:iroru/src/services/storage_service.dart';
 import 'package:iroru/src/videos/ui/file_video_playback_screen.dart';
+import 'package:iroru/src/videos/ui/local_videos_view.dart';
 import 'package:iroru/src/videos/ui/video_collection_view.dart';
 import 'package:iroru/src/videos/ui/video_details_screen.dart';
 import 'package:iroru/src/videos/ui/video_downloads_screen.dart';
@@ -2500,94 +2501,203 @@ void main() {
     expect(find.byType(VideoDownloadsScreen), findsOneWidget);
   });
 
-  testWidgets('video drawer opens a selected file and handles cancellation', (
-    tester,
-  ) async {
-    final client = _TestMissavClient(
-      catalog: const VideoCatalogPage(
-        title: 'Home catalog',
-        url: 'https://missav.ai/cn',
-      ),
-    );
-    SharedPreferences.setMockInitialValues({});
-    final library = _GatedVideoLibrary(await SharedPreferences.getInstance());
-    final downloads = _TestVideoDownloads(client: client, library: library);
-    FilePickerIO.registerWith();
-    final channel = MethodChannel(
-      'miguelruivo.flutter.plugins.filepicker',
-      Platform.isLinux || Platform.isWindows || Platform.isMacOS
-          ? const JSONMethodCodec()
-          : const StandardMethodCodec(),
-    );
-    final messenger = tester.binding.defaultBinaryMessenger;
-    String? selectedPath;
-    messenger.setMockMethodCallHandler(channel, (call) async {
-      expect(call.method, 'custom');
-      expect(call.arguments['allowMultipleSelection'], isFalse);
-      expect(call.arguments['withData'], isFalse);
-      if (selectedPath == null) return null;
-      return [
-        {'name': 'My video.MKV', 'path': selectedPath, 'size': 100},
-      ];
-    });
-    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
-
-    await tester.pumpWidget(
-      _app(client, library, downloads, const VideoScreen()),
-    );
-    await tester.pumpAndSettle();
-
-    Future<void> pickFromDrawer() async {
-      await tester.tap(find.byKey(const ValueKey('library-menu-button')));
-      await tester.pumpAndSettle();
-      final tile = find.byKey(const ValueKey('video-open-local-file'));
-      await tester.scrollUntilVisible(
-        tile,
-        240,
-        scrollable: find
-            .descendant(
-              of: find.byKey(const ValueKey('library-drawer')),
-              matching: find.byType(Scrollable),
-            )
-            .first,
+  testWidgets(
+    'video drawer opens a selected file and handles cancellation',
+    (tester) async {
+      final client = _TestMissavClient(
+        catalog: const VideoCatalogPage(
+          title: 'Home catalog',
+          url: 'https://missav.ai/cn',
+        ),
       );
-      await tester.tap(tile);
-    }
+      SharedPreferences.setMockInitialValues({});
+      final library = _GatedVideoLibrary(await SharedPreferences.getInstance());
+      final downloads = _TestVideoDownloads(client: client, library: library);
+      FilePickerIO.registerWith();
+      final channel = MethodChannel(
+        'miguelruivo.flutter.plugins.filepicker',
+        Platform.isLinux || Platform.isWindows || Platform.isMacOS
+            ? const JSONMethodCodec()
+            : const StandardMethodCodec(),
+      );
+      final messenger = tester.binding.defaultBinaryMessenger;
+      const folderChannel = MethodChannel(
+        'com.meteor.kikoeruflutter/local_video_folder',
+      );
+      messenger.setMockMethodCallHandler(folderChannel, (call) async {
+        expect(call.method, 'pickFolder');
+        return null;
+      });
+      addTearDown(() {
+        messenger.setMockMethodCallHandler(folderChannel, null);
+      });
+      String? selectedPath;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        expect(call.method, 'custom');
+        expect(call.arguments['allowMultipleSelection'], isFalse);
+        expect(call.arguments['withData'], isFalse);
+        if (selectedPath == null) return null;
+        return [
+          {'name': 'My video.MKV', 'path': selectedPath, 'size': 100},
+        ];
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
 
-    await pickFromDrawer();
-    await tester.pumpAndSettle();
-    expect(find.byType(FileVideoPlaybackScreen), findsNothing);
+      await tester.pumpWidget(
+        _app(client, library, downloads, const VideoScreen()),
+      );
+      await tester.pumpAndSettle();
 
-    selectedPath = r'C:\Videos\My video.MKV';
-    final screenInitialization = Completer<void>();
-    library.initializationGate = screenInitialization;
-    await pickFromDrawer();
-    final playerFinder = find.byType(FileVideoPlaybackScreen);
-    for (
-      var frame = 0;
-      frame < 40 && playerFinder.evaluate().isEmpty;
-      frame++
-    ) {
-      await tester.pump(const Duration(milliseconds: 16));
-    }
-    expect(playerFinder, findsOneWidget);
-    final player = tester.widget<FileVideoPlaybackScreen>(playerFinder);
-    expect(player.fileName, 'My video.MKV');
-    expect(player.localPath, selectedPath);
+      Future<void> pickFromDrawer() =>
+          _tapVideoDrawerItem(tester, 'video-open-local-file');
 
-    await tester.binding.handlePopRoute();
-    await tester.pumpAndSettle();
-    screenInitialization.complete();
-    library.initializationGate = null;
-    expect(find.byType(VideoScreen), findsOneWidget);
+      await _tapVideoDrawerItem(tester, 'video-local-videos');
+      await tester.pumpAndSettle();
+      expect(find.byType(LocalVideosView), findsOneWidget);
 
-    selectedPath = r'C:\Videos\playlist.m3u8';
-    await pickFromDrawer();
-    await tester.pumpAndSettle();
-    final l10n = await S.delegate.load(const Locale('en'));
-    expect(find.text(l10n.openLocalVideoFailed), findsOneWidget);
-    expect(playerFinder, findsNothing);
-  });
+      await pickFromDrawer();
+      await tester.pumpAndSettle();
+      expect(find.byType(FileVideoPlaybackScreen), findsNothing);
+
+      selectedPath = r'C:\Videos\My video.MKV';
+      final screenInitialization = Completer<void>();
+      library.initializationGate = screenInitialization;
+      await pickFromDrawer();
+      final playerFinder = find.byType(FileVideoPlaybackScreen);
+      for (
+        var frame = 0;
+        frame < 40 && playerFinder.evaluate().isEmpty;
+        frame++
+      ) {
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      expect(playerFinder, findsOneWidget);
+      final player = tester.widget<FileVideoPlaybackScreen>(playerFinder);
+      expect(player.fileName, 'My video.MKV');
+      expect(player.localPath, selectedPath);
+
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      screenInitialization.complete();
+      library.initializationGate = null;
+      expect(find.byType(VideoScreen), findsOneWidget);
+
+      selectedPath = r'C:\Videos\playlist.m3u8';
+      await pickFromDrawer();
+      await tester.pumpAndSettle();
+      final l10n = await S.delegate.load(const Locale('en'));
+      expect(find.text(l10n.openLocalVideoFailed), findsOneWidget);
+      expect(playerFinder, findsNothing);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.android),
+  );
+
+  testWidgets(
+    'local videos remembers the folder, layout and nested videos',
+    (tester) async {
+      final client = _TestMissavClient(
+        catalog: const VideoCatalogPage(
+          title: 'Home catalog',
+          url: 'https://missav.ai/cn',
+        ),
+      );
+      final library = await _testLibrary();
+      final downloads = _TestVideoDownloads(client: client, library: library);
+      const channel = MethodChannel(
+        'com.meteor.kikoeruflutter/local_video_folder',
+      );
+      final messenger = tester.binding.defaultBinaryMessenger;
+      addTearDown(() {
+        messenger.setMockMethodCallHandler(channel, null);
+      });
+      var pickerCalls = 0;
+      var listCalls = 0;
+      const folderId = 'content://video/tree/test';
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        switch (call.method) {
+          case 'pickFolder':
+            pickerCalls++;
+            return pickerCalls == 1 ? {'id': folderId, 'name': 'Movies'} : null;
+          case 'listVideos':
+            listCalls++;
+            expect(call.arguments['id'], folderId);
+            expect(call.arguments['extensions'], contains('mp4'));
+            return [
+              for (final directory in ['', 'Documentaries'])
+                {
+                  'name': 'clip.mp4',
+                  'path': 'content://video/$directory/clip.mp4',
+                  'relativeDirectory': directory,
+                  'modified': 10,
+                  'size': 100,
+                },
+            ];
+          default:
+            fail('Unexpected folder request: ${call.method}');
+        }
+      });
+
+      await tester.pumpWidget(
+        _app(client, library, downloads, const VideoScreen()),
+      );
+      await tester.pumpAndSettle();
+      await _tapVideoDrawerItem(tester, 'video-local-videos');
+      await tester.pumpAndSettle();
+      expect(pickerCalls, 1);
+      expect(listCalls, 1);
+      expect(find.text('clip.mp4'), findsNWidgets(2));
+      expect(find.text('Documentaries'), findsOneWidget);
+      expect(find.text('Movies'), findsOneWidget);
+      expect(find.byKey(const ValueKey('library-page-search')), findsNothing);
+
+      final localView = find.byType(LocalVideosView);
+      final container = ProviderScope.containerOf(tester.element(localView));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      await tester.binding.setSurfaceSize(const Size(360, 640));
+      await container
+          .read(videoBrowseLayoutProvider.notifier)
+          .setLayout(LayoutType.list);
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<LocalVideosView>(localView).layoutType,
+        LayoutType.list,
+      );
+
+      await _tapVideoDrawerItem(tester, 'video-change-local-folder');
+      await tester.pumpAndSettle();
+      expect(pickerCalls, 2);
+      expect(listCalls, 1);
+      expect(find.text('Documentaries'), findsOneWidget);
+
+      await tester.binding.setSurfaceSize(const Size(1200, 800));
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpAndSettle();
+      final reopenedClient = _TestMissavClient(catalog: client.catalog);
+      final reopenedLibrary = VideoLibrary(
+        preferences: await SharedPreferences.getInstance(),
+        historyDatabase: FakeLocalHistoryDatabase(),
+      );
+      await tester.pumpWidget(
+        _app(
+          reopenedClient,
+          reopenedLibrary,
+          _TestVideoDownloads(client: reopenedClient, library: reopenedLibrary),
+          const VideoScreen(),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await _tapVideoDrawerItem(tester, 'video-local-videos');
+      await tester.pumpAndSettle();
+      expect(pickerCalls, 2);
+      expect(listCalls, 2);
+      expect(find.text('clip.mp4'), findsNWidgets(2));
+      expect(
+        tester.widget<LocalVideosView>(localView).layoutType,
+        LayoutType.list,
+      );
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.android),
+  );
 
   testWidgets('video drawer uses the source route allowlist', (tester) async {
     final client = _TestMissavClient(
@@ -5979,6 +6089,23 @@ class _PushObserver extends NavigatorObserver {
     pushes++;
     super.didPush(route, previousRoute);
   }
+}
+
+Future<void> _tapVideoDrawerItem(WidgetTester tester, String itemKey) async {
+  await tester.tap(find.byKey(const ValueKey('library-menu-button')));
+  await tester.pumpAndSettle();
+  final tile = find.byKey(ValueKey(itemKey));
+  await tester.scrollUntilVisible(
+    tile,
+    240,
+    scrollable: find
+        .descendant(
+          of: find.byKey(const ValueKey('library-drawer')),
+          matching: find.byType(Scrollable),
+        )
+        .first,
+  );
+  await tester.tap(tile);
 }
 
 Future<void> _tapNextPage(WidgetTester tester, S l10n) async {

@@ -2603,11 +2603,27 @@ class SEn extends S {
   String get videoFileNotExist => 'Video file does not exist';
 
   @override
+  String get localVideos => 'Local videos';
+
+  @override
   String get openLocalVideo => 'Open local video';
 
   @override
   String get openLocalVideoFailed =>
       'Could not open the file. Choose another video.';
+
+  @override
+  String get selectLocalVideoFolder => 'Choose folder';
+
+  @override
+  String get changeLocalVideoFolder => 'Change folder';
+
+  @override
+  String get localVideoFolderFailed =>
+      'Could not read the folder. Choose a folder again.';
+
+  @override
+  String get noLocalVideos => 'No videos in this folder.';
 
   @override
   String get cannotOpenVideo => 'Cannot open video';

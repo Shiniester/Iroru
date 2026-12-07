@@ -23,7 +23,7 @@ class LibraryPageScaffold extends StatefulWidget {
 
   final String title;
   final String searchHint;
-  final VoidCallback onSearch;
+  final VoidCallback? onSearch;
   final Widget body;
   final List<Widget> drawerChildren;
   final bool deferDrawerActions;
@@ -139,46 +139,47 @@ class _LibraryPageScaffoldState extends State<LibraryPageScaffold> {
                         ),
                       ),
                     ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Semantics(
-                        button: true,
-                        child: Material(
-                          color: theme.colorScheme.surfaceContainerHighest,
-                          borderRadius: BorderRadius.circular(28),
-                          child: InkWell(
-                            key: const ValueKey('library-page-search'),
-                            onTap: widget.onSearch,
+                    if (widget.onSearch != null) const SizedBox(width: 8),
+                    if (widget.onSearch != null)
+                      Expanded(
+                        child: Semantics(
+                          button: true,
+                          child: Material(
+                            color: theme.colorScheme.surfaceContainerHighest,
                             borderRadius: BorderRadius.circular(28),
-                            child: Padding(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 14,
-                                vertical: 14,
-                              ),
-                              child: Row(
-                                children: [
-                                  const Icon(Icons.search, size: 20),
-                                  const SizedBox(width: 8),
-                                  Expanded(
-                                    child: Text(
-                                      widget.searchHint,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: theme.textTheme.bodyMedium
-                                          ?.copyWith(
-                                            color: theme
-                                                .colorScheme
-                                                .onSurfaceVariant,
-                                          ),
+                            child: InkWell(
+                              key: const ValueKey('library-page-search'),
+                              onTap: widget.onSearch,
+                              borderRadius: BorderRadius.circular(28),
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 14,
+                                  vertical: 14,
+                                ),
+                                child: Row(
+                                  children: [
+                                    const Icon(Icons.search, size: 20),
+                                    const SizedBox(width: 8),
+                                    Expanded(
+                                      child: Text(
+                                        widget.searchHint,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: theme.textTheme.bodyMedium
+                                            ?.copyWith(
+                                              color: theme
+                                                  .colorScheme
+                                                  .onSurfaceVariant,
+                                            ),
+                                      ),
                                     ),
-                                  ),
-                                ],
+                                  ],
+                                ),
                               ),
                             ),
                           ),
                         ),
                       ),
-                    ),
                   ],
                 ),
               ),
