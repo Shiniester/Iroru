@@ -144,6 +144,11 @@ class JmSource extends ComicSource {
     tags: List<String>.from(c['tags'] ?? []),
     chapters: chapters,
     extra: {
+      if (c['author'] case final List authors)
+        'authors': authors.whereType<String>().toList()
+      else if (c['author'] case final String author
+          when author.trim().isNotEmpty)
+        'authors': [author],
       'isFavorite': c['is_favorite'] == true || c['is_favorite'] == 1,
       'likes': c['likes'],
     },

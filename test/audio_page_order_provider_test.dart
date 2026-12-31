@@ -5,6 +5,15 @@ import 'package:shared_preferences/shared_preferences.dart';
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
+  test('local favorites are available with an existing custom order', () async {
+    final previous = ['downloads', 'onlineMarks', 'history', 'playlists'];
+    SharedPreferences.setMockInitialValues({'my_tabs_page_order': previous});
+    final settings = MyTabsDisplaySettingsNotifier();
+    addTearDown(settings.dispose);
+    await Future<void>.delayed(Duration.zero);
+    expect(settings.state.pageOrder, [...previous, 'localFavorites']);
+  });
+
   test('audio page order persists independently of comic order', () async {
     SharedPreferences.setMockInitialValues({
       'comic_collection_page_order': '3,1,2',

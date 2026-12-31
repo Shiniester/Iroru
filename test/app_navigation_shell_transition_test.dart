@@ -42,6 +42,7 @@ import 'package:iroru/src/widgets/app_navigation_scope.dart';
 import 'package:iroru/src/widgets/app_navigation_shell.dart';
 import 'package:iroru/src/widgets/cover_preview_dialog.dart';
 import 'package:iroru/src/widgets/enhanced_work_card.dart';
+import 'package:iroru/src/widgets/library_page_scaffold.dart';
 import 'package:iroru/src/widgets/mini_player.dart';
 import 'package:iroru/src/widgets/playlist_add_works_dialog.dart';
 import 'package:iroru/src/widgets/player/player_lyrics_surface.dart';
@@ -2123,6 +2124,21 @@ void main() {
     );
   });
 
+  testWidgets('short landscape keyboard leaves the tab list scrollable', (
+    tester,
+  ) async {
+    final navigation = await _pumpShell(tester, size: const Size(640, 320));
+    tester.view.viewInsets = const FakeViewPadding(bottom: 240);
+    await tester.pumpAndSettle();
+    final settings = find.byIcon(Icons.settings_outlined);
+    await tester.ensureVisible(settings);
+    await tester.pumpAndSettle();
+    await tester.tap(settings);
+    await tester.pumpAndSettle();
+    expect(navigation.selectedIndex, 3);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('landscape sheet stays usable above the keyboard', (
     tester,
   ) async {
@@ -2195,16 +2211,101 @@ void main() {
     );
   }
 
+  testWidgets('landscape library buttons follow the visible page and drawer', (
+    tester,
+  ) async {
+    final searchable = ValueNotifier(true);
+    addTearDown(searchable.dispose);
+    final menu = find.byKey(const ValueKey('library-menu-button'));
+    final search = find.byKey(const ValueKey('library-page-search'));
+    final drawer = find.byKey(const ValueKey('library-drawer'));
+    final header = find.byKey(const ValueKey('library-page-header'));
+    final body = find.byKey(const ValueKey('library-body'));
+    final navigation = await _pumpShell(
+      tester,
+      size: const Size(844, 390),
+      safePadding: const FakeViewPadding(top: 18),
+      withTrack: false,
+      homeBuilder: (navigation) => _tabHome(
+        navigation,
+        ValueListenableBuilder<bool>(
+          valueListenable: searchable,
+          builder: (context, enabled, _) => LibraryPageScaffold(
+            title: 'History',
+            searchHint: 'Search history',
+            onSearch: enabled
+                ? () {
+                    expect(drawer, findsNothing);
+                    Navigator.of(context).push<void>(
+                      MaterialPageRoute(
+                        builder: (_) => const Scaffold(body: Text('Results')),
+                      ),
+                    );
+                  }
+                : null,
+            drawerChildren: const [Text('Current collection')],
+            body: const ColoredBox(
+              key: ValueKey('library-body'),
+              color: Colors.white,
+              child: SizedBox.expand(),
+            ),
+          ),
+        ),
+      ),
+    );
+    expect(header, findsNothing);
+    expect(tester.getTopLeft(body).dy, 18);
+    expect(tester.getCenter(menu).dy, lessThan(tester.getCenter(search).dy));
+    expect(tester.getCenter(search).dx, lessThan(tester.getTopLeft(body).dx));
+    expect(find.byTooltip('Search history'), findsOneWidget);
+    await tester.tap(menu);
+    await tester.pumpAndSettle();
+    expect(drawer, findsOneWidget);
+    await tester.tap(menu);
+    await tester.pumpAndSettle();
+    expect(drawer, findsNothing);
+    await tester.drag(body, const Offset(140, 0));
+    await tester.pumpAndSettle();
+    expect(drawer, findsOneWidget);
+    await tester.tap(search);
+    await tester.pumpAndSettle();
+    expect(find.text('Results'), findsOneWidget);
+    expect(navigation.selectedIndex, 0);
+    expect(tester.widget<IconButton>(menu).onPressed, isNull);
+    expect(tester.widget<IconButton>(search).onPressed, isNull);
+    navigation.tabNavigator(0)!.pop();
+    await tester.pumpAndSettle();
+    expect(drawer, findsNothing);
+    expect(tester.widget<IconButton>(search).onPressed, isNotNull);
+    searchable.value = false;
+    await tester.pumpAndSettle();
+    expect(tester.widget<IconButton>(search).onPressed, isNull);
+    expect(tester.widget<IconButton>(menu).onPressed, isNotNull);
+
+    tester.view.physicalSize = const Size(390, 844);
+    await tester.pumpAndSettle();
+    expect(header, findsOneWidget);
+    expect(tester.getTopLeft(body).dy, greaterThanOrEqualTo(18 + 68));
+    expect(search, findsNothing);
+    expect(find.byType(NavigationRail), findsNothing);
+  });
+
   testWidgets('landscape navigation scrolls when height is limited', (
     tester,
   ) async {
     final navigation = await _pumpShell(tester, size: const Size(640, 240));
+    final menu = find.byKey(const ValueKey('library-menu-button'));
+    final search = find.byKey(const ValueKey('library-page-search'));
+    final initialMenu = tester.getRect(menu);
+    final initialSearch = tester.getRect(search);
     final settings = find.byIcon(Icons.settings_outlined);
     await tester.ensureVisible(settings);
     await tester.pumpAndSettle();
     await tester.tap(settings);
     await tester.pumpAndSettle();
     expect(navigation.selectedIndex, 3);
+    expect(tester.getRect(menu), initialMenu);
+    expect(tester.getRect(search), initialSearch);
     expect(tester.takeException(), isNull);
   });
 
@@ -2244,7 +2345,10 @@ void main() {
       skipOffstage: false,
     );
     final initialHomeRect = tester.getRect(home);
-    expect(initialRect.top, 0);
+    final menu = find.byKey(const ValueKey('library-menu-button'));
+    final search = find.byKey(const ValueKey('library-page-search'));
+    expect(tester.getTopLeft(menu).dy, 0);
+    expect(initialRect.top, tester.getBottomLeft(search).dy);
 
     navigation.setPlayerLaunchPreview(true);
     await tester.pump();

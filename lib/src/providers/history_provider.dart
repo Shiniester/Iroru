@@ -4,7 +4,6 @@ import '../models/work.dart';
 import '../models/history_record.dart';
 import '../models/audio_track.dart';
 import '../services/history_database.dart';
-import '../services/audio_player_service.dart' as import_service;
 import '../services/log_service.dart';
 import '../services/playback_history_service.dart';
 import '../utils/paged_collection.dart';
@@ -199,18 +198,8 @@ class HistoryNotifier extends StateNotifier<HistoryState> {
     AudioTrack? track,
     int? positionMs,
   }) async {
-    final now = DateTime.now();
-    final audioService = PlaybackHistoryService.instance;
-
-    int playlistIndex = 0;
-    int playlistTotal = 0;
-
-    // 尝试从播放历史服务获取播放列表信息
-    if (audioService.currentWorkId == work.id) {
-      playlistIndex = audioService.currentTrack != null
-          ? AudioPlayerServiceHelper.currentIndex
-          : 0;
-      playlistTotal = AudioPlayerServiceHelper.queueLength;
+    if (await PlaybackHistoryService.instance.updateCurrentWork(work)) {
+      return;
     }
 
     final existing = await HistoryDatabase.instance.getHistoryByWorkId(work.id);
@@ -219,24 +208,15 @@ class HistoryNotifier extends StateNotifier<HistoryState> {
     if (existing != null) {
       record = existing.copyWith(
         work: work,
-        lastPlayedTime: now,
         lastTrack: track ?? existing.lastTrack,
         lastPositionMs: positionMs ?? existing.lastPositionMs,
-        playlistIndex: playlistIndex > 0
-            ? playlistIndex
-            : existing.playlistIndex,
-        playlistTotal: playlistTotal > 0
-            ? playlistTotal
-            : existing.playlistTotal,
       );
     } else {
       record = HistoryRecord(
         work: work,
-        lastPlayedTime: now,
+        lastPlayedTime: DateTime.now(),
         lastTrack: track,
         lastPositionMs: positionMs ?? 0,
-        playlistIndex: playlistIndex,
-        playlistTotal: playlistTotal,
       );
     }
 
@@ -291,27 +271,4 @@ class HistoryNotifier extends StateNotifier<HistoryState> {
     _historyUpdateSubscription?.cancel();
     super.dispose();
   }
-}
-
-/// 帮助类，用于从 AudioPlayerService 获取播放列表信息
-/// 避免直接在 provider 层级依赖 AudioPlayerService 的内部状态
-class AudioPlayerServiceHelper {
-  static int get currentIndex {
-    try {
-      return _audioPlayerService.currentIndex;
-    } catch (_) {
-      return 0;
-    }
-  }
-
-  static int get queueLength {
-    try {
-      return _audioPlayerService.queue.length;
-    } catch (_) {
-      return 0;
-    }
-  }
-
-  static import_service.AudioPlayerService get _audioPlayerService =>
-      import_service.AudioPlayerService.instance;
 }

@@ -69,11 +69,25 @@ class VideoItem {
     caseSensitive: false,
   );
 
-  String? get catalogNumber {
-    final match =
-        _catalogNumberPattern.firstMatch(title.trim()) ??
-        _catalogNumberPattern.firstMatch(id.trim());
+  static String? catalogNumberFromText(String value) {
+    final match = _catalogNumberPattern.firstMatch(value.trim());
     return match?.group(0)?.toUpperCase();
+  }
+
+  String? get catalogNumber =>
+      catalogNumberFromText(title) ?? catalogNumberFromText(id);
+
+  static final _letterNumber = RegExp(r'^([A-Z]+)[_-]?(\d{3,})$');
+
+  static String normalizeCatalogNumber(String number) => number
+      .toUpperCase()
+      .replaceFirstMapped(_letterNumber, (match) => '${match[1]}-${match[2]}');
+
+  String get localFavoriteId {
+    final number = catalogNumber;
+    if (number == null) return storageKey;
+    // ABC123 and ABC-123 share a release. Keep multipart and numeric codes intact.
+    return 'catalog:${normalizeCatalogNumber(number)}';
   }
 
   List<VideoLink> get cardTags =>

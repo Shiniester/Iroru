@@ -9,11 +9,14 @@ import 'package:url_launcher/url_launcher.dart';
 import '../../../l10n/app_localizations.dart';
 import '../../utils/snackbar_util.dart';
 import '../../providers/works_provider.dart';
+import '../../providers/local_favorites_provider.dart';
 import '../../utils/collection_grid_layout.dart';
 import '../../widgets/app_bottom_dock_transition.dart';
 import '../../widgets/app_navigation_scope.dart';
 import '../../widgets/async_state_view.dart';
 import '../../widgets/global_audio_player_wrapper.dart';
+import '../../widgets/local_favorite_button.dart';
+import '../../widgets/media_source_menu.dart';
 import '../../widgets/responsive_dialog.dart';
 import '../../widgets/work_detail_route_readiness.dart';
 import '../../widgets/work_detail/work_detail_section_title.dart';
@@ -21,7 +24,6 @@ import '../../widgets/work_detail/work_title_header.dart';
 import '../jable_client.dart';
 import '../missav_client.dart';
 import '../missav_mirrors.dart';
-import '../jable_verification.dart';
 import '../video_download_task.dart';
 import '../video_downloads.dart';
 import '../video_library.dart';
@@ -64,6 +66,7 @@ class VideoDetailsScreen extends ConsumerStatefulWidget {
     super.key,
     required this.video,
     this.downloadedTask,
+    this.alternateVideo,
     this.sessionFactory,
     this.platformFactory,
     this.autoPlayVideo = false,
@@ -72,6 +75,7 @@ class VideoDetailsScreen extends ConsumerStatefulWidget {
 
   final VideoItem video;
   final VideoDownloadTask? downloadedTask;
+  final VideoItem? alternateVideo;
   final VideoPlaybackSessionFactory? sessionFactory;
   final VideoPlayerPlatform Function()? platformFactory;
   final bool autoPlayVideo;
@@ -99,6 +103,8 @@ class _VideoDetailsScreenState extends ConsumerState<VideoDetailsScreen>
   bool _loading = true;
   bool _favorite = false;
   bool _savingFavorite = false;
+  bool _switchingSource = false;
+  int _sourceSwitchGeneration = 0;
   Object? _error;
   VideoVerificationRequired? _verificationError;
   MissavVerificationRequiredException? _mediaVerification;
@@ -145,6 +151,14 @@ class _VideoDetailsScreenState extends ConsumerState<VideoDetailsScreen>
       }
     }
     return null;
+  }
+
+  VideoItem get _favoriteVideo {
+    final detailsVideo = _details?.video;
+    return detailsVideo?.catalogNumber == null &&
+            widget.video.catalogNumber != null
+        ? widget.video
+        : detailsVideo ?? widget.video;
   }
 
   VideoDetails _offlineDetails(VideoDownloadTask task) => VideoDetails(
@@ -475,6 +489,8 @@ class _VideoDetailsScreenState extends ConsumerState<VideoDetailsScreen>
         oldWidget.downloadedTask != widget.downloadedTask) {
       if (oldWidget.video.sourceKey != widget.video.sourceKey ||
           oldWidget.video.storageKey != widget.video.storageKey) {
+        _sourceSwitchGeneration++;
+        _switchingSource = false;
         _playerKey = GlobalKey();
         _fullscreen = false;
         _fullscreenTransition.value = 0;
@@ -520,6 +536,118 @@ class _VideoDetailsScreenState extends ConsumerState<VideoDetailsScreen>
     }
   }
 
+  Future<void> _switchVideoSource(VideoItem video, String sourceKey) async {
+    if (_switchingSource || sourceKey == video.sourceKey) return;
+    final client = ref.read(videoSourceClientProvider(sourceKey));
+    client.setLocale(Localizations.localeOf(context).toLanguageTag());
+    final alternate = widget.alternateVideo;
+    if (alternate != null &&
+        alternate.sourceKey == sourceKey &&
+        alternate.localFavoriteId == video.localFavoriteId) {
+      await _replaceWithVideoSource(alternate, video);
+      return;
+    }
+
+    final generation = ++_sourceSwitchGeneration;
+    final videoKey = video.storageKey;
+    final route = ModalRoute.of(context);
+    bool isCurrent() =>
+        generation == _sourceSwitchGeneration &&
+        _favoriteVideo.storageKey == videoKey &&
+        route?.isCurrent != false;
+
+    final source = videoSourceOptions.firstWhere(
+      (option) => option.key == sourceKey,
+    );
+    Future<VideoItem?> lookup() => client.findVideoByCatalogNumber(
+      video,
+      isCurrent: () => mounted && isCurrent(),
+    );
+    setState(() => _switchingSource = true);
+    VideoItem? match;
+    try {
+      try {
+        match = await lookup();
+      } on VideoVerificationRequired catch (error) {
+        if (!mounted || !isCurrent()) return;
+        final verified = await _verifySourceAccess(error, client.homeUrl);
+        if (!verified || !mounted || !isCurrent()) return;
+        match = await lookup();
+      }
+    } catch (_) {
+      if (mounted && isCurrent()) {
+        SnackBarUtil.showError(
+          context,
+          S.of(context).workSourceLoadFailed(source.name),
+        );
+      }
+      return;
+    } finally {
+      if (mounted && generation == _sourceSwitchGeneration) {
+        setState(() => _switchingSource = false);
+      }
+    }
+    if (!mounted || !isCurrent()) return;
+    if (match == null) {
+      SnackBarUtil.showWarning(
+        context,
+        S.of(context).workSourceNotFound(source.name),
+      );
+      return;
+    }
+    await _replaceWithVideoSource(match, video);
+  }
+
+  Future<void> _replaceWithVideoSource(VideoItem target, VideoItem current) =>
+      replaceWorkDetailRoute(
+        context,
+        builder: (_) => VideoDetailsScreen(
+          video: target,
+          downloadedTask: _downloads.forVideo(target.storageKey),
+          alternateVideo: current,
+          sessionFactory: widget.sessionFactory,
+          platformFactory: widget.platformFactory,
+          autoPlayVideo: widget.autoPlayVideo,
+        ),
+      );
+
+  Widget _buildVideoSourceMenu(S s, VideoItem video) {
+    return Padding(
+      padding: const EdgeInsets.only(top: 4),
+      child: Align(
+        alignment: Alignment.centerLeft,
+        child: MediaSourceMenu<String>(
+          tooltip: s.switchVideoSource,
+          current: video.sourceKey,
+          sources: {
+            for (final source in videoSourceOptions) source.key: source.name,
+          },
+          loading: _switchingSource,
+          onSelected: (sourceKey) =>
+              unawaited(_switchVideoSource(video, sourceKey)),
+        ),
+      ),
+    );
+  }
+
+  Future<bool> _verifySourceAccess(
+    VideoVerificationRequired verification,
+    String fallbackUrl,
+  ) {
+    final url = verification.sourceUrl ?? fallbackUrl;
+    return verification.sourceKey == 'jable'
+        ? ref.read(jableAccessVerifierProvider)(
+            context,
+            ref.read(jableVideoClientProvider),
+            sourceUrl: url,
+          )
+        : ref.read(missavAccessVerifierProvider)(
+            context,
+            _client,
+            sourceUrl: url,
+          );
+  }
+
   Future<void> _verifyAndRetry({VideoVerificationRequired? reason}) async {
     if (_verifyingAccess) return;
     final verification =
@@ -527,17 +655,7 @@ class _VideoDetailsScreenState extends ConsumerState<VideoDetailsScreen>
     _verifyingAccess = true;
     var verified = false;
     try {
-      verified = widget.video.sourceKey == 'jable'
-          ? await verifyJableAccess(
-              context,
-              ref.read(jableVideoClientProvider),
-              sourceUrl: verification.sourceUrl ?? widget.video.pageUrl,
-            )
-          : await ref.read(missavAccessVerifierProvider)(
-              context,
-              _client,
-              sourceUrl: verification.sourceUrl ?? widget.video.pageUrl,
-            );
+      verified = await _verifySourceAccess(verification, widget.video.pageUrl);
     } catch (_) {
       verified = false;
     } finally {
@@ -1158,6 +1276,8 @@ class _VideoDetailsScreenState extends ConsumerState<VideoDetailsScreen>
   Widget build(BuildContext context) {
     final s = S.of(context);
     final details = _details;
+    final favoriteVideo = _favoriteVideo;
+    final alternateVideo = widget.alternateVideo;
     final extendLandscapeDetailsBehindAppBar =
         details != null &&
         MediaQuery.orientationOf(context) == Orientation.landscape;
@@ -1236,11 +1356,22 @@ class _VideoDetailsScreenState extends ConsumerState<VideoDetailsScreen>
                             : null,
                       ),
                     ),
-                  IconButton(
-                    tooltip: s.videoOpenSource,
-                    visualDensity: const VisualDensity(horizontal: -2),
-                    onPressed: () => _openSource(),
-                    icon: const Icon(Icons.open_in_new),
+                  LocalFavoriteButton(
+                    type: LocalFavoriteType.video,
+                    canAdd:
+                        details != null || favoriteVideo.catalogNumber != null,
+                    item: LocalMediaItem(
+                      id: favoriteVideo.localFavoriteId,
+                      details: {
+                        ..._videoHistoryDetails(favoriteVideo),
+                        if (alternateVideo != null &&
+                            alternateVideo.localFavoriteId ==
+                                favoriteVideo.localFavoriteId)
+                          'alternateVideo': _videoHistoryDetails(
+                            alternateVideo,
+                          ),
+                      },
+                    ),
                   ),
                 ],
               ),
@@ -1318,6 +1449,12 @@ class _VideoDetailsScreenState extends ConsumerState<VideoDetailsScreen>
                 ),
               ],
             ),
+            if (_details == null &&
+                _favoriteVideo.catalogNumber != null &&
+                videoSourceOptions.any(
+                  (source) => source.key == _favoriteVideo.sourceKey,
+                ))
+              _buildVideoSourceMenu(s, _favoriteVideo),
           ],
         ),
       ),
@@ -1325,6 +1462,7 @@ class _VideoDetailsScreenState extends ConsumerState<VideoDetailsScreen>
   }
 
   Widget _buildDetails(S s, VideoDetails details, VideoDownloadTask? task) {
+    final sourceVideo = _favoriteVideo;
     final related = _relatedVideos(details);
     final nextRelated = _firstRelated(details, related);
     final showRelated = widget.video.sourceKey == 'missav'
@@ -1348,7 +1486,21 @@ class _VideoDetailsScreenState extends ConsumerState<VideoDetailsScreen>
     final detailsContent = <Widget>[
       if (!_loading && _error != null) _buildLoadFailure(s),
       const SizedBox(height: 16),
-      WorkTitleHeader(title: details.video.title, showTranslateButton: false),
+      WorkTitleHeader(
+        title: details.video.title,
+        showTranslateButton: false,
+        trailing: IconButton(
+          tooltip: s.videoOpenSource,
+          visualDensity: const VisualDensity(horizontal: -2),
+          onPressed: () => unawaited(_openSource()),
+          icon: const Icon(Icons.open_in_new),
+        ),
+      ),
+      if (sourceVideo.catalogNumber != null &&
+          videoSourceOptions.any(
+            (source) => source.key == sourceVideo.sourceKey,
+          ))
+        _buildVideoSourceMenu(s, sourceVideo),
       if (basicMetadata.isNotEmpty)
         Padding(
           padding: const EdgeInsets.only(top: 8),

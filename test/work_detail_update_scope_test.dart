@@ -21,6 +21,7 @@ import 'package:iroru/l10n/app_localizations.dart';
 import 'package:iroru/src/models/work.dart';
 import 'package:iroru/src/providers/auth_provider.dart';
 import 'package:iroru/src/providers/audio_provider.dart';
+import 'package:iroru/src/providers/local_favorites_provider.dart';
 import 'package:iroru/src/providers/work_detail_display_provider.dart';
 import 'package:iroru/src/screens/work_detail_screen.dart';
 import 'package:iroru/src/services/cache_service.dart';
@@ -35,6 +36,8 @@ import 'package:iroru/src/widgets/work_detail/work_stats_section.dart';
 import 'package:iroru/src/widgets/work_detail/work_title_header.dart';
 import 'package:iroru/src/widgets/work_detail/work_progress_action_button.dart';
 import 'package:iroru/src/widgets/work_detail/work_metadata_sections.dart';
+
+import 'helpers/fake_local_favorites_database.dart';
 
 class _Api extends KikoeruApiService {
   _Api({this.events});
@@ -266,6 +269,9 @@ void main() {
       final navigator = GlobalKey<NavigatorState>();
       final container = ProviderContainer(
         overrides: [
+          localFavoritesDatabaseProvider.overrideWithValue(
+            FakeLocalFavoritesDatabase(),
+          ),
           authProvider.overrideWith(
             (ref) => _Auth(host: 'https://api.asmr.one'),
           ),
@@ -323,13 +329,22 @@ void main() {
       await tester.pump();
       final s = S.of(tester.element(find.byType(WorkDetailScreen)));
       expect(find.byType(BackButton), findsOneWidget);
-      final source = find.descendant(
+      await tester.pump(const Duration(milliseconds: 400));
+      final favorite = find.descendant(
         of: find.byType(AppBar),
+        matching: find.byTooltip(s.addLocalFavorite),
+      );
+      await _pumpUntil(tester, () => favorite.evaluate().isNotEmpty);
+      final source = find.descendant(
+        of: find.byType(WorkTitleHeader),
         matching: find.byTooltip(s.openInBrowser),
       );
-      final previousAction = scenario.id < 0
-          ? find.byTooltip(s.download)
-          : find.byType(WorkProgressActionButton);
+      final titleText = find
+          .descendant(
+            of: find.byType(WorkTitleHeader),
+            matching: find.byType(Text),
+          )
+          .first;
       final actions = [
         find.byTooltip(s.download),
         if (scenario.id > 0) find.byTooltip(s.addToPlaylist),
@@ -338,8 +353,16 @@ void main() {
             of: find.byType(WorkProgressActionButton),
             matching: find.byType(IconButton),
           ),
-        if (scenario.initialUrl != null) source,
+        favorite,
       ];
+      expect(favorite, findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byType(AppBar),
+          matching: find.byIcon(Icons.open_in_new),
+        ),
+        findsNothing,
+      );
       if (scenario.id > 0) {
         final title = find.descendant(
           of: find.byType(AppBar),
@@ -387,8 +410,8 @@ void main() {
       } else {
         expect(source, findsOneWidget);
         expect(
-          tester.getCenter(source).dx,
-          greaterThan(tester.getCenter(previousAction).dx),
+          tester.getRect(source).left,
+          greaterThanOrEqualTo(tester.getRect(titleText).right),
         );
         expect(
           tester.getRect(source).right,
@@ -400,7 +423,6 @@ void main() {
       }
       expect(tester.takeException(), isNull);
 
-      await tester.pump(const Duration(milliseconds: 400));
       await _pumpUntil(tester, () => api.workRequests > 0);
       expect(api.workRequests, 1);
       api.metadata.complete({
@@ -422,8 +444,8 @@ void main() {
       expect(updatedTitle, findsOneWidget);
       expect(source, findsOneWidget);
       expect(
-        tester.getCenter(source).dx,
-        greaterThan(tester.getCenter(previousAction).dx),
+        tester.getRect(source).left,
+        greaterThanOrEqualTo(tester.getRect(titleText).right),
       );
       expect(
         tester.getRect(source).right,
@@ -432,19 +454,14 @@ void main() {
       await tester.tap(source);
       await tester.pump();
       expect(launchedUrls.last, 'https://example.test/updated');
-      expect(
-        find.descendant(
-          of: find.byType(WorkTitleHeader),
-          matching: find.byIcon(Icons.open_in_new),
-        ),
-        findsNothing,
-      );
+      expect(favorite, findsOneWidget);
 
       await container
           .read(workDetailDisplayProvider.notifier)
           .toggleExternalLinks();
       await tester.pump();
       expect(source, findsNothing);
+      expect(favorite, findsOneWidget);
       expect(tester.takeException(), isNull);
     });
   }

@@ -16,6 +16,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:iroru/l10n/app_localizations.dart';
 import 'package:iroru/src/providers/audio_provider.dart';
+import 'package:iroru/src/providers/local_favorites_provider.dart';
 import 'package:iroru/src/providers/works_provider.dart';
 import 'package:iroru/src/services/storage_service.dart';
 import 'package:iroru/src/videos/ui/file_video_playback_screen.dart';
@@ -32,6 +33,7 @@ import 'package:iroru/src/videos/missav_verification.dart';
 import 'package:iroru/src/videos/jable_client.dart';
 import 'package:iroru/src/videos/ui/video_screen.dart';
 import 'package:iroru/src/videos/ui/video_search_screen.dart';
+import 'package:iroru/src/videos/ui/video_settings_screen.dart';
 import 'package:iroru/src/videos/video_browse_preferences.dart';
 import 'package:iroru/src/videos/video_download_task.dart';
 import 'package:iroru/src/videos/video_downloads.dart';
@@ -39,9 +41,12 @@ import 'package:iroru/src/videos/video_library.dart';
 import 'package:iroru/src/videos/video_models.dart';
 import 'package:iroru/src/videos/video_providers.dart';
 import 'package:iroru/src/widgets/app_bottom_dock.dart';
+import 'package:iroru/src/widgets/app_navigation_scope.dart';
+import 'package:iroru/src/widgets/library_page_scaffold.dart';
 import 'package:iroru/src/widgets/pagination_bar.dart';
 
 import 'local_history_database_fake.dart';
+import '../helpers/fake_local_favorites_database.dart';
 
 typedef _RecommendationHandler =
     Future<VideoRecommendationPage> Function(
@@ -1249,8 +1254,12 @@ void main() {
   );
 
   testWidgets(
-    'playlist cover lookup keeps the directory visible and replaces its cover',
+    'playlist cover loads in place and returns after leaving for downloads',
     (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      await StorageService.initCritical(
+        preferences: await SharedPreferences.getInstance(),
+      );
       const collectionUrl = 'https://missav.ai/en/playlists';
       const playlist = VideoLink(
         label: 'Playlist with cover',
@@ -1301,6 +1310,15 @@ void main() {
 
         coverResult.complete(firstVideoCover);
         await tester.pumpAndSettle();
+        expect(_playlistCardImageUrl(tester, playlist.url), firstVideoCover);
+
+        final l10n = S.of(tester.element(find.byType(VideoScreen)));
+        await _selectVideoDrawerLabel(tester, l10n, l10n.videoDownloads);
+        expect(find.byType(VideoDownloadsScreen), findsOneWidget);
+        await _selectVideoDrawerLabel(tester, l10n, 'MissAV');
+        expect(find.text(playlist.label), findsOneWidget);
+        expect(client.browsedUrls, [collectionUrl]);
+        expect(client.playlistCoverRequests, [playlist.url, playlist.url]);
         expect(_playlistCardImageUrl(tester, playlist.url), firstVideoCover);
         expect(tester.takeException(), isNull);
       } finally {
@@ -2454,7 +2472,7 @@ void main() {
     expect(find.text(l10n.videoWeeklyHot), findsOneWidget);
   });
 
-  testWidgets('downloads route waits for the drawer to finish closing', (
+  testWidgets('downloads drawer entry switches after the drawer closes', (
     tester,
   ) async {
     final client = _TestMissavClient(
@@ -2497,8 +2515,120 @@ void main() {
     expect(observer.pushes, pushesBeforeSelection);
     expect(find.byType(VideoDownloadsScreen), findsNothing);
     await tester.pumpAndSettle();
-    expect(observer.pushes, pushesBeforeSelection + 1);
+    expect(observer.pushes, pushesBeforeSelection);
     expect(find.byType(VideoDownloadsScreen), findsOneWidget);
+    expect(find.text(l10n.videoDownloads), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey('library-menu-button')));
+    await tester.pumpAndSettle();
+    final selectedDownloadTile = find.descendant(
+      of: find.byKey(const ValueKey('library-drawer')),
+      matching: find.widgetWithText(ListTile, l10n.videoDownloads),
+    );
+    expect(tester.widget<ListTile>(selectedDownloadTile).selected, isTrue);
+  });
+
+  testWidgets('settings opens downloads before the video tab is initialized', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(400, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final client = _TestMissavClient(
+      catalog: const VideoCatalogPage(
+        title: 'Home catalog',
+        url: 'https://missav.ai/cn',
+      ),
+    );
+    final library = await _testLibrary();
+    await StorageService.initCritical(
+      preferences: await SharedPreferences.getInstance(),
+    );
+    final downloads = _TestVideoDownloads(client: client, library: library);
+    final navigation = AppNavigationController()..selectTab(3);
+    addTearDown(navigation.dispose);
+    final home = ListenableBuilder(
+      listenable: navigation,
+      builder: (context, _) => navigation.selectedIndex == appVideoTabIndex
+          ? const VideoScreen()
+          : const VideoSettingsScreen(),
+    );
+
+    expect(navigation.tabNavigator(appVideoTabIndex), isNull);
+    await tester.pumpWidget(
+      _app(client, library, downloads, home, navigation: navigation),
+    );
+    await tester.pumpAndSettle();
+    final s = S.of(tester.element(find.byType(VideoSettingsScreen)));
+    final downloadsLabel = find.text(s.videoDownloads);
+    await tester.scrollUntilVisible(
+      downloadsLabel,
+      160,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.tap(downloadsLabel);
+    await tester.pumpAndSettle();
+
+    expect(navigation.selectedIndex, appVideoTabIndex);
+    expect(find.byType(VideoScreen), findsOneWidget);
+    expect(find.byType(VideoDownloadsScreen), findsOneWidget);
+    expect(client.browsedUrls, isEmpty);
+    expect(tester.takeException(), isNull);
+
+    final missavSource = videoSourceOptions.firstWhere(
+      (source) => source.key == 'missav',
+    );
+    await _selectVideoDrawerLabel(tester, s, missavSource.name);
+    expect(client.browsedUrls, [client.defaultCatalogUrl]);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('catalog URL changes reload after initialization', (
+    tester,
+  ) async {
+    const firstUrl = 'https://missav.ai/en/first-catalog';
+    const secondUrl = 'https://missav.ai/en/second-catalog';
+    final client = _TestMissavClient(
+      pagesByUrl: {
+        firstUrl: const VideoCatalogPage(title: 'First catalog', url: firstUrl),
+        secondUrl: const VideoCatalogPage(
+          title: 'Second catalog',
+          url: secondUrl,
+        ),
+      },
+    );
+    final library = await _testLibrary();
+    final downloads = _TestVideoDownloads(client: client, library: library);
+    final url = ValueNotifier(firstUrl);
+
+    try {
+      await tester.pumpWidget(
+        _app(
+          client,
+          library,
+          downloads,
+          ValueListenableBuilder<String>(
+            valueListenable: url,
+            builder: (_, value, _) => VideoScreen.catalog(url: value),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(client.browsedUrls, [firstUrl]);
+
+      url.value = secondUrl;
+      await tester.pumpAndSettle();
+
+      expect(client.browsedUrls, [firstUrl, secondUrl]);
+      expect(find.text('Second catalog'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    } finally {
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpAndSettle();
+      url.dispose();
+      client.dispose();
+    }
   });
 
   testWidgets(
@@ -4271,7 +4401,7 @@ void main() {
           client,
           library,
           downloads,
-          const VideoDownloadsScreen(),
+          _downloadsHost(),
           textScale: textScale,
         ),
       );
@@ -4363,7 +4493,7 @@ void main() {
         ],
       );
       await tester.pumpWidget(
-        _app(client, library, downloads, const VideoDownloadsScreen()),
+        _app(client, library, downloads, _downloadsHost()),
       );
       await tester.pumpAndSettle();
       final l10n = await S.delegate.load(const Locale('en'));
@@ -4395,7 +4525,7 @@ void main() {
       );
       expect(downloads.tasks, hasLength(40));
 
-      await tester.tap(find.byTooltip(l10n.search));
+      await tester.tap(find.byKey(const ValueKey('library-page-search')));
       await tester.pumpAndSettle();
       await tester.enterText(
         find.byKey(const ValueKey('video-search-input')),
@@ -4456,13 +4586,12 @@ void main() {
             client,
             library,
             downloads,
-            const VideoDownloadsScreen(),
+            _downloadsHost(),
             jableClient: jableClient,
           ),
         );
         await tester.pumpAndSettle();
-        final s = await S.delegate.load(const Locale('en'));
-        await tester.tap(find.byTooltip(s.search));
+        await tester.tap(find.byKey(const ValueKey('library-page-search')));
         await tester.pumpAndSettle();
         await tester.enterText(
           find.byKey(const ValueKey('video-search-input')),
@@ -4504,7 +4633,6 @@ void main() {
         pageUrl: 'https://missav.ai/cn/tagged',
         tags: [tag],
       );
-      final l10n = await S.delegate.load(const Locale('en'));
       for (final isDownload in [false, true]) {
         final searchedFilterUrls = <List<String>>[];
         final client = _TestMissavClient(
@@ -4533,7 +4661,7 @@ void main() {
             library,
             downloads,
             isDownload
-                ? const VideoDownloadsScreen()
+                ? _downloadsHost()
                 : VideoSearchScreen(
                     title: 'Search',
                     initialQuery: 'Sample',
@@ -4549,7 +4677,7 @@ void main() {
         );
         await tester.pumpAndSettle();
         if (isDownload) {
-          await tester.tap(find.byTooltip(l10n.search));
+          await tester.tap(find.byKey(const ValueKey('library-page-search')));
           await tester.pumpAndSettle();
           await tester.enterText(
             find.byKey(const ValueKey('video-search-input')),
@@ -4601,9 +4729,7 @@ void main() {
         body: Center(
           child: TextButton(
             onPressed: () => Navigator.of(context).push<void>(
-              MaterialPageRoute<void>(
-                builder: (_) => const VideoDownloadsScreen(),
-              ),
+              MaterialPageRoute<void>(builder: (_) => _downloadsHost()),
             ),
             child: const Text('Open downloads'),
           ),
@@ -4619,7 +4745,7 @@ void main() {
     await tester.tap(find.text(l10n.delete).last);
     await tester.pumpAndSettle();
 
-    await tester.pageBack();
+    await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
     removeCompleter.complete();
     await tester.pump();
@@ -5558,6 +5684,10 @@ void main() {
   testWidgets('local history sidebar entry opens offline history', (
     tester,
   ) async {
+    tester.view.physicalSize = const Size(400, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
     final client = _TestMissavClient(
       catalog: const VideoCatalogPage(
         title: 'Video catalog',
@@ -5594,7 +5724,90 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.byType(VideoLocalHistoryScreen), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('video-local-history-body')),
+      findsOneWidget,
+    );
     expect(find.text(s.noLocalHistory), findsOneWidget);
+    expect(find.byType(AppBar), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('library-page-search')));
+    await tester.pumpAndSettle();
+    final historySearch = tester.widget<VideoSearchScreen>(
+      find.byType(VideoSearchScreen),
+    );
+    expect(historySearch.historyContext.entryScope, 'local-history');
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('library-menu-button')));
+    await tester.pumpAndSettle();
+    final selectedHistoryTile = find.descendant(
+      of: find.byKey(const ValueKey('video-local-history')),
+      matching: find.byType(ListTile),
+    );
+    expect(tester.widget<ListTile>(selectedHistoryTile).selected, isTrue);
+  });
+
+  testWidgets('local favorites sidebar entry opens the local collection', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(400, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final client = _TestMissavClient(
+      catalog: const VideoCatalogPage(
+        title: 'Video catalog',
+        url: 'https://missav.ai/cn',
+      ),
+    );
+    final library = await _testLibrary();
+    final downloads = _TestVideoDownloads(client: client, library: library);
+    await tester.pumpWidget(
+      _app(client, library, downloads, const VideoScreen()),
+    );
+    await tester.pumpAndSettle();
+    final s = S.of(tester.element(find.byType(VideoScreen)));
+
+    await tester.tap(find.byKey(const ValueKey('library-menu-button')));
+    await tester.pumpAndSettle();
+    final favorites = find.byKey(const ValueKey('video-local-favorites'));
+    final drawerScroll = find.byKey(
+      const PageStorageKey<String>('library-drawer-scroll'),
+    );
+    final scrollable = find.descendant(
+      of: drawerScroll,
+      matching: find.byType(Scrollable),
+    );
+    await tester.scrollUntilVisible(favorites, 200, scrollable: scrollable);
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(favorites);
+    await tester.pumpAndSettle();
+    await tester.tap(favorites);
+    await tester.pumpAndSettle();
+
+    expect(find.byType(VideoLocalHistoryScreen), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('video-local-favorites-body')),
+      findsOneWidget,
+    );
+    expect(find.text(s.localFavorites), findsOneWidget);
+    expect(find.text(s.noLocalFavorites), findsOneWidget);
+    expect(find.byType(AppBar), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('library-page-search')));
+    await tester.pumpAndSettle();
+    final favoritesSearch = tester.widget<VideoSearchScreen>(
+      find.byType(VideoSearchScreen),
+    );
+    expect(favoritesSearch.historyContext.entryScope, 'local-favorites');
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('library-menu-button')));
+    await tester.pumpAndSettle();
+    final selectedFavoritesTile = find.descendant(
+      of: find.byKey(const ValueKey('video-local-favorites')),
+      matching: find.byType(ListTile),
+    );
+    expect(tester.widget<ListTile>(selectedFavoritesTile).selected, isTrue);
   });
 }
 
@@ -5616,6 +5829,8 @@ Widget _app(
   verifyJable,
   Future<void> Function()? clearBrowserSession,
   NavigatorObserver? observer,
+  AppNavigationController? navigation,
+  FakeLocalFavoritesDatabase? localFavoritesDatabase,
 }) => ProviderScope(
   overrides: [
     videoClientProvider.overrideWith((ref) => client),
@@ -5629,6 +5844,9 @@ Widget _app(
       jableAccessVerifierProvider.overrideWithValue(verifyJable),
     videoLibraryProvider.overrideWith((ref) => library),
     videoDownloadsProvider.overrideWith((ref) => downloads),
+    localFavoritesDatabaseProvider.overrideWithValue(
+      localFavoritesDatabase ?? FakeLocalFavoritesDatabase(),
+    ),
     videoBrowserSessionCleanupProvider.overrideWithValue(
       clearBrowserSession ?? () async {},
     ),
@@ -5638,16 +5856,41 @@ Widget _app(
     locale: locale,
     supportedLocales: S.supportedLocales,
     localizationsDelegates: S.localizationsDelegates,
-    navigatorObservers: [if (observer != null) observer],
+    navigatorObservers: [
+      if (observer != null) observer,
+      if (navigation != null) navigation,
+    ],
     theme: ThemeData(useMaterial3: true),
-    builder: (context, child) => MediaQuery(
-      data: MediaQuery.of(
-        context,
-      ).copyWith(textScaler: TextScaler.linear(textScale)),
-      child: child!,
-    ),
+    builder: (context, child) {
+      final content = MediaQuery(
+        data: MediaQuery.of(
+          context,
+        ).copyWith(textScaler: TextScaler.linear(textScale)),
+        child: child!,
+      );
+      if (navigation == null) return content;
+      return AppNavigationScope(
+        controller: navigation,
+        mediaQuery: MediaQuery.of(context),
+        navigationMotion: const AlwaysStoppedAnimation<double>(0),
+        child: content,
+      );
+    },
     home: home,
   ),
+);
+
+Widget _downloadsHost() => Consumer(
+  builder: (context, ref, _) {
+    final s = S.of(context);
+    return LibraryPageScaffold(
+      title: s.videoDownloads,
+      searchHint: s.librarySearchHint(s.videoDownloads),
+      onSearch: () => unawaited(VideoDownloadsScreen.openSearch(context, ref)),
+      drawerChildren: const [],
+      body: const VideoDownloadsScreen(),
+    );
+  },
 );
 
 class _TestJableClient extends JableClient {

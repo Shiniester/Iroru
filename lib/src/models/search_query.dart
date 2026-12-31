@@ -2,7 +2,14 @@ import 'package:flutter/foundation.dart';
 
 import 'search_type.dart';
 
-enum SearchScope { globalWorks, onlineMarks, history, playlists, downloads }
+enum SearchScope {
+  globalWorks,
+  onlineMarks,
+  history,
+  playlists,
+  downloads,
+  localFavorites,
+}
 
 @immutable
 class SearchCondition {

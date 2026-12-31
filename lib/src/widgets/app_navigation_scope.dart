@@ -12,6 +12,13 @@ const appAudioTabIndex = 0;
 const appVideoTabIndex = 2;
 const appTabCount = 4;
 
+typedef LibraryPageActions = ({
+  VoidCallback toggleDrawer,
+  bool drawerOpen,
+  VoidCallback? search,
+  String searchHint,
+});
+
 bool _isCoverPreviewRoute(Route<dynamic>? route) =>
     route?.settings.name == appCoverPreviewRouteSettings.name;
 
@@ -47,6 +54,8 @@ class AppNavigationController extends NavigatorObserver with ChangeNotifier {
   }
 
   final List<Route<dynamic>> _routes = [];
+  final _libraryPages = <Route<dynamic>, LibraryPageActions>{};
+  LibraryPageActions? _libraryActions;
   final Map<Route<dynamic>, int> _workDetailRoutes = {};
   final Map<
     PopupRoute<dynamic>,
@@ -77,6 +86,7 @@ class AppNavigationController extends NavigatorObserver with ChangeNotifier {
   PageRoute<dynamic>? _outgoing;
 
   int get selectedIndex => _selectedIndex;
+  LibraryPageActions? get libraryActions => _libraryActions;
   bool get navigationVisible => _navigationVisible;
   bool get playerLaunchPreviewActive => _playerLaunchPreviewActive;
   Route<dynamic>? get audioPlayerRoute => _routes
@@ -93,6 +103,19 @@ class AppNavigationController extends NavigatorObserver with ChangeNotifier {
   }
 
   EdgeInsets? get audioPlayerLandscapeInsets => _audioPlayerLandscapeInsets;
+
+  void setLibraryActions(Route<dynamic> route, LibraryPageActions? actions) {
+    if (_libraryPages[route] == actions) return;
+    if (actions == null) {
+      _libraryPages.remove(route);
+    } else {
+      _libraryPages[route] = actions;
+    }
+    // A library page registers while the shell is building its Navigator.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (hasListeners) _refresh();
+    });
+  }
 
   bool isBelowAudioPlayer(Route<dynamic> route) {
     final player = _audioPlayerNavigationRoute;
@@ -405,6 +428,7 @@ class AppNavigationController extends NavigatorObserver with ChangeNotifier {
   }
 
   void _forgetRoute(Route<dynamic> route) {
+    _libraryPages.remove(route);
     _fullscreenRoutes.remove(route);
     _closingAudioPlayerRoutes.remove(route);
     _fullscreenTransitions.remove(route);
@@ -420,6 +444,7 @@ class AppNavigationController extends NavigatorObserver with ChangeNotifier {
     final page = rootRouteCoversTabs
         ? rootPage
         : _tabObservers[_selectedIndex].currentPage ?? rootPage;
+    final libraryActions = _libraryPages[page];
     final visible =
         !_playerLaunchPreviewActive &&
         _closingAudioPlayerRoutes.isEmpty &&
@@ -433,12 +458,14 @@ class AppNavigationController extends NavigatorObserver with ChangeNotifier {
         rootPopup ??
         (rootRouteCoversTabs ? null : _tabObservers[_selectedIndex].popupRoute);
     if (_navigationVisible == visible &&
+        _libraryActions == libraryActions &&
         identical(_fullscreenTransition, transition) &&
         _popupRoute == popup &&
         !forceNotify) {
       return;
     }
     _navigationVisible = visible;
+    _libraryActions = libraryActions;
     _fullscreenTransition = transition;
     _popupRoute = popup;
     if (hasListeners) notifyListeners();

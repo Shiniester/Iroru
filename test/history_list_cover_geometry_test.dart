@@ -38,7 +38,10 @@ void main() {
     await StorageService.initCritical(
       preferences: await SharedPreferences.getInstance(),
     );
-    final record = HistoryRecord(work: work, lastPlayedTime: DateTime(2026));
+    final record = HistoryRecord(
+      work: work,
+      lastPlayedTime: DateTime(2026, 1, 2, 5, 7, 59).toUtc(),
+    );
 
     await tester.pumpWidget(
       ProviderScope(
@@ -62,6 +65,7 @@ void main() {
     await tester.pumpAndSettle();
 
     final titleFinder = find.text(title);
+    expect(find.text('2026-01-02 05:07'), findsOneWidget);
     final coverFinder = find.byType(WorkCoverImage).first;
     final coverSize = tester.getSize(coverFinder);
     expect(coverSize.height, closeTo(tester.getSize(titleFinder).height, 0.1));

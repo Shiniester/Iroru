@@ -5,9 +5,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../l10n/app_localizations.dart';
+import '../../providers/local_favorites_provider.dart';
 import '../../utils/file_tree_utils.dart';
 import '../../utils/snackbar_util.dart';
 import '../../widgets/app_navigation_scope.dart';
+import '../../widgets/local_favorite_button.dart';
 import '../video_library.dart';
 import '../video_models.dart';
 import '../video_player_platform.dart';
@@ -82,6 +84,10 @@ Map<String, Object?> _workVideoHistoryDetails(WorkVideoPlaybackSource source) =>
       if (source.folderPath.isNotEmpty) 'folderPath': source.folderPath,
       if (source.localPath?.isNotEmpty ?? false) 'localPath': source.localPath!,
     };
+
+Map<String, Object?> _localFileFavoriteDetails(
+  WorkVideoPlaybackSource source,
+) => {..._workVideoHistoryDetails(source), 'sourceKey': 'local-file'};
 
 typedef WorkVideoSiblingResolver =
     Future<WorkVideoPlaybackSource?> Function(
@@ -248,7 +254,20 @@ class _FileVideoPlaybackScreenState
       return Scaffold(
         appBar: _fullscreen
             ? null
-            : AppBar(title: Text(S.of(context).navVideos)),
+            : AppBar(
+                title: Text(S.of(context).navVideos),
+                actions: [
+                  LocalFavoriteButton(
+                    type: LocalFavoriteType.video,
+                    item: LocalMediaItem(
+                      id: _current.videoId,
+                      details: widget._isLocalFile
+                          ? _localFileFavoriteDetails(_current)
+                          : _workVideoHistoryDetails(_current),
+                    ),
+                  ),
+                ],
+              ),
         body: _fullscreen
             ? SizedBox.expand(child: _buildReadyContent(context, snapshot))
             : SafeArea(

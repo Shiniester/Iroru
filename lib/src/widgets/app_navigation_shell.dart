@@ -534,35 +534,76 @@ class _AppNavigationShellState extends State<AppNavigationShell>
     BuildContext context,
     List<NavigationDestination> destinations,
     ValueChanged<int> selectTab,
-  ) => SafeArea(
-    key: _railKey,
-    right: false,
-    child: SingleChildScrollView(
-      child: ConstrainedBox(
-        constraints: BoxConstraints(
-          minHeight:
-              MediaQuery.sizeOf(context).height -
-              MediaQuery.paddingOf(context).vertical,
-        ),
-        child: IntrinsicHeight(
-          child: NavigationRail(
-            selectedIndex: controller.selectedIndex,
-            onDestinationSelected: selectTab,
-            labelType: NavigationRailLabelType.selected,
-            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-            destinations: [
-              for (final destination in destinations)
-                NavigationRailDestination(
-                  icon: destination.icon,
-                  selectedIcon: destination.selectedIcon,
-                  label: Text(destination.label),
-                ),
-            ],
+  ) {
+    final actions = controller.libraryActions;
+    final labels = MaterialLocalizations.of(context);
+    final drawerOpen = actions?.drawerOpen == true;
+    final tabs = NavigationRail(
+      selectedIndex: controller.selectedIndex,
+      onDestinationSelected: selectTab,
+      labelType: NavigationRailLabelType.selected,
+      mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+      destinations: [
+        for (final destination in destinations)
+          NavigationRailDestination(
+            icon: destination.icon,
+            selectedIcon: destination.selectedIcon,
+            label: Text(destination.label),
           ),
+      ],
+    );
+    return SafeArea(
+      key: _railKey,
+      right: false,
+      child: Material(
+        color:
+            NavigationRailTheme.of(context).backgroundColor ??
+            Theme.of(context).colorScheme.surface,
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            // Keep one tab reachable even when the keyboard covers most of the rail.
+            final buttonHeight = (constraints.maxHeight / 3).clamp(
+              0.0,
+              kMinInteractiveDimension,
+            );
+            final tabHeight = constraints.maxHeight - 2 * buttonHeight;
+            return Column(
+              children: [
+                SizedBox(
+                  height: buttonHeight,
+                  child: IconButton(
+                    key: const ValueKey('library-menu-button'),
+                    tooltip: drawerOpen
+                        ? labels.closeButtonTooltip
+                        : labels.openAppDrawerTooltip,
+                    icon: Icon(drawerOpen ? Icons.menu_open : Icons.menu),
+                    onPressed: actions?.toggleDrawer,
+                  ),
+                ),
+                SizedBox(
+                  height: buttonHeight,
+                  child: IconButton(
+                    key: const ValueKey('library-page-search'),
+                    tooltip: actions?.searchHint ?? S.of(context).search,
+                    icon: const Icon(Icons.search),
+                    onPressed: actions?.search,
+                  ),
+                ),
+                Expanded(
+                  child: SingleChildScrollView(
+                    child: ConstrainedBox(
+                      constraints: BoxConstraints(minHeight: tabHeight),
+                      child: IntrinsicHeight(child: tabs),
+                    ),
+                  ),
+                ),
+              ],
+            );
+          },
         ),
       ),
-    ),
-  );
+    );
+  }
 
   Widget _protectNavigation(Widget navigation, {bool enabled = true}) {
     final popup = controller.popupRoute;

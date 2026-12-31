@@ -21,6 +21,7 @@ import 'comic_search_screen.dart';
 import 'comic_download_screen.dart';
 import 'comic_reader_screen.dart';
 import 'comic_settings_screen.dart';
+import 'comic_actions.dart';
 
 typedef _ComicBufferSnapshot = ({
   ComicPageBuffer buffer,
@@ -193,7 +194,7 @@ class _ComicScreenState extends ConsumerState<ComicScreen> {
       };
 
   IconData _collectionIcon(int tab) => switch (tab) {
-    1 => Icons.bookmark_outline,
+    1 => Icons.star_outline,
     2 => Icons.history,
     _ => Icons.download_done,
   };
@@ -229,7 +230,7 @@ class _ComicScreenState extends ConsumerState<ComicScreen> {
         ),
       if (currentSource?.hasRemoteFavorites == true && pageOrder.contains(1))
         LibraryDrawerTile(
-          icon: Icons.cloud_outlined,
+          icon: Icons.bookmark_outline,
           title: s.comicOnlineFavorites,
           selected: _currentTab == 1 && onlineFavorites,
           closeOnTap: false,
@@ -243,7 +244,7 @@ class _ComicScreenState extends ConsumerState<ComicScreen> {
       for (final tab in pageOrder)
         if (tab == 1)
           LibraryDrawerTile(
-            icon: Icons.bookmark,
+            icon: _collectionIcon(tab),
             title: s.comicLocalFavorites,
             selected: _currentTab == 1 && !onlineFavorites,
             closeOnTap: false,
@@ -479,11 +480,7 @@ class _ComicCollectionState extends ConsumerState<_ComicCollection> {
       if (widget.tab == 2) {
         await ref.read(comicLibraryProvider).removeHistory(comic);
       } else if (_online) {
-        final source = ref
-            .read(comicSourcesProvider)
-            .firstWhere((s) => s.key == comic.source);
-        await source.setFavorite(comic, false);
-        await _loadPage(_page, reset: true);
+        await setComicSourceFavorite(ref, comic, false);
       } else {
         await ref.read(comicLibraryProvider).favorite(comic, false);
       }

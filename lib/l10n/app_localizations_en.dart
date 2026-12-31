@@ -4298,6 +4298,25 @@ class SEn extends S {
   String get librarySources => 'Sources';
 
   @override
+  String get switchWorkSource => 'Switch audio source';
+
+  @override
+  String get switchVideoSource => 'Switch video source';
+
+  @override
+  String get switchComicSource => 'Switch comic source';
+
+  @override
+  String workSourceNotFound(String source) {
+    return 'This work wasn\'t found on $source.';
+  }
+
+  @override
+  String workSourceLoadFailed(String source) {
+    return 'Couldn\'t load this work from $source. Try again.';
+  }
+
+  @override
   String get libraryAccount => 'Account';
 
   @override
@@ -4323,6 +4342,33 @@ class SEn extends S {
 
   @override
   String get noLocalHistory => 'No local history';
+
+  @override
+  String get localFavorites => 'Local favorites';
+
+  @override
+  String get addLocalFavorite => 'Add to local favorites';
+
+  @override
+  String get removeLocalFavorite => 'Remove from local favorites';
+
+  @override
+  String get addSourceFavorite => 'Add to online favorites';
+
+  @override
+  String get removeSourceFavorite => 'Remove from online favorites';
+
+  @override
+  String get noLocalFavorites =>
+      'No local favorites yet. Select the star to add one.';
+
+  @override
+  String get localFavoritesLoadFailed =>
+      'Couldn\'t load local favorites. Try again.';
+
+  @override
+  String get localFavoriteSaveFailed =>
+      'Couldn\'t update local favorites. Try again.';
 
   @override
   String get libraryFavorites => 'Favorites';

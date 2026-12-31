@@ -19,11 +19,13 @@ import 'package:iroru/src/services/kikoeru_api_service.dart'
 import 'package:iroru/src/services/storage_service.dart';
 import 'package:iroru/src/providers/auth_provider.dart';
 import 'package:iroru/src/providers/collection_layout_provider.dart';
+import 'package:iroru/src/providers/local_favorites_provider.dart';
 import 'package:iroru/src/providers/audio_provider.dart';
-import 'package:iroru/src/providers/works_provider.dart'
-    show LayoutType;
+import 'package:iroru/src/providers/works_provider.dart' show LayoutType;
 import 'package:iroru/src/widgets/enhanced_work_card.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+import 'helpers/fake_local_favorites_database.dart';
 
 class _ScopeApi extends KikoeruApiService {
   final markFilters = <String?>[];
@@ -175,6 +177,7 @@ Future<void> _pumpSearch(
   SearchScopeSession? session,
   Widget? home,
   bool withCovers = false,
+  LocalFavoritesDatabase? favorites,
   Locale locale = const Locale('en'),
 }) async {
   SharedPreferences.setMockInitialValues({});
@@ -184,6 +187,8 @@ Future<void> _pumpSearch(
   await tester.pumpWidget(
     ProviderScope(
       overrides: [
+        if (favorites != null)
+          localFavoritesDatabaseProvider.overrideWithValue(favorites),
         if (withCovers) authProvider.overrideWith((ref) => _CoverAuth()),
         kikoeruApiServiceProvider.overrideWith((ref) => api),
         currentTrackProvider.overrideWith((ref) => Stream.value(null)),
@@ -215,6 +220,40 @@ SearchQuery _query(
 );
 
 void main() {
+  testWidgets('local favorite search follows removals without loading marks', (
+    tester,
+  ) async {
+    final previousCache = CachedNetworkImageProvider.defaultCacheManager;
+    CachedNetworkImageProvider.defaultCacheManager = _NoImageCache();
+    addTearDown(
+      () => CachedNetworkImageProvider.defaultCacheManager = previousCache,
+    );
+    final api = _ScopeApi();
+    final db = FakeLocalFavoritesDatabase();
+    for (final (id, title) in [(42, 'Rain sounds'), (-42, 'Ocean waves')]) {
+      await db.save(
+        LocalFavoriteType.audio,
+        LocalMediaItem(id: '$id', details: {'id': id, 'title': title}),
+      );
+    }
+    await _pumpSearch(
+      tester,
+      api: api,
+      query: _query(SearchScope.localFavorites, SearchType.keyword, 'waves'),
+      favorites: db,
+    );
+    await tester.pumpAndSettle();
+    final s = S.of(tester.element(find.byType(ScopedSearchResultScreen)));
+    expect(find.text('Ocean waves'), findsOneWidget);
+    expect(find.text('Rain sounds'), findsNothing);
+    await tester.tap(find.byTooltip(s.removeLocalFavorite));
+    await tester.pumpAndSettle();
+    expect(find.text(s.scopedSearchNoResults), findsOneWidget);
+    expect((await db.list(LocalFavoriteType.audio)).single.id, '42');
+    expect(api.markPages, isEmpty);
+    expect(api.getWorkRefreshes, isEmpty);
+  });
+
   testWidgets('scoped results follow the shared audio layout', (tester) async {
     final api = _ScopeApi()..singleMark = true;
     await _pumpSearch(

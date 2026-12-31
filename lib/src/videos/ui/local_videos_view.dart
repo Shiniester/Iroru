@@ -28,8 +28,6 @@ class LocalVideosView extends StatefulWidget {
 }
 
 class LocalVideosViewState extends State<LocalVideosView> {
-  static const _folderKey = 'local_video_folder';
-
   final _scrollController = ScrollController();
   final _thumbnails = LocalVideoThumbnails();
   LocalVideoFolder? _folder;
@@ -49,12 +47,12 @@ class LocalVideosViewState extends State<LocalVideosView> {
     try {
       final prefs = await SharedPreferences.getInstance();
       if (!mounted) return;
-      final stored = prefs.getStringList(_folderKey);
-      if (stored == null || stored.length != 2) {
+      final stored = savedLocalVideoFolder(prefs);
+      if (stored == null) {
         await _pickFolder(prefs);
       } else {
-        _folder = (id: stored[0], name: stored[1]);
-        final videos = await listLocalVideoFiles(_folder!);
+        _folder = stored;
+        final videos = await listLocalVideoFiles(stored);
         if (mounted) _publishVideos(videos);
       }
     } catch (_) {
@@ -89,7 +87,7 @@ class LocalVideosViewState extends State<LocalVideosView> {
       if (!mounted) return;
       final videos = await listLocalVideoFiles(selected);
       if (!mounted) return;
-      saved = await prefs.setStringList(_folderKey, [
+      saved = await prefs.setStringList(localVideoFolderKey, [
         selected.id,
         selected.name,
       ]);

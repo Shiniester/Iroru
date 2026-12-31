@@ -100,6 +100,99 @@ void main() {
     library.dispose();
   });
 
+  test('progress saves preserve playback time after reopening', () async {
+    SharedPreferences.setMockInitialValues({});
+    final preferences = await SharedPreferences.getInstance();
+    final historyDatabase = FakeLocalHistoryDatabase();
+    final library = VideoLibrary(
+      preferences: preferences,
+      historyDatabase: historyDatabase,
+    );
+    addTearDown(library.dispose);
+    final playedAt = DateTime(2026, 12, 30, 20, 15);
+    await library.savePosition(
+      'video',
+      const Duration(minutes: 15),
+      details: const {'title': 'Video'},
+      playedAt: playedAt,
+    );
+
+    await library.savePosition(
+      'video',
+      const Duration(minutes: 25),
+      details: const {'durationMs': 3600000},
+    );
+
+    final restored = VideoLibrary(
+      preferences: preferences,
+      historyDatabase: historyDatabase,
+    );
+    addTearDown(restored.dispose);
+    await restored.initialize();
+    expect(restored.positionFor('video'), const Duration(minutes: 25));
+    expect(restored.historyEntries.single.updatedAt, playedAt);
+    expect(restored.historyEntries.single.details, {
+      'title': 'Video',
+      'durationMs': 3600000,
+    });
+  });
+
+  test('replay updates time at the same position', () async {
+    SharedPreferences.setMockInitialValues({});
+    final historyDatabase = FakeLocalHistoryDatabase();
+    final library = VideoLibrary(historyDatabase: historyDatabase);
+    addTearDown(library.dispose);
+    final firstPlayedAt = DateTime(2026, 12, 30, 20);
+    final lastPlayedAt = DateTime(2026, 12, 30, 21);
+    const position = Duration(seconds: 4);
+    await library.savePosition('video', position, playedAt: firstPlayedAt);
+    await library.savePosition('other', position, playedAt: firstPlayedAt);
+
+    await library.savePosition('video', position, playedAt: lastPlayedAt);
+
+    expect(library.historyEntries.map((entry) => entry.id), ['video', 'other']);
+    expect(library.historyEntries.first.updatedAt, lastPlayedAt);
+    expect(
+      historyDatabase.entry(LocalHistoryType.video, 'video')?.updatedAt,
+      lastPlayedAt,
+    );
+  });
+
+  for (final failsFirst in [false, true]) {
+    test('older time keeps new progress (retry=$failsFirst)', () async {
+      SharedPreferences.setMockInitialValues({});
+      final historyDatabase = failsFirst
+          ? _FailOnceHistoryDatabase()
+          : FakeLocalHistoryDatabase();
+      final library = VideoLibrary(historyDatabase: historyDatabase);
+      addTearDown(library.dispose);
+      final pausedAt = DateTime(2026, 12, 30, 20, 15);
+      final replayedAt = DateTime(2026, 12, 30, 21);
+      final replaySave = library.savePosition(
+        'video',
+        const Duration(minutes: 15),
+        playedAt: replayedAt,
+      );
+      if (failsFirst) {
+        await expectLater(replaySave, throwsStateError);
+      } else {
+        await replaySave;
+      }
+
+      await library.savePosition(
+        'video',
+        const Duration(minutes: 10),
+        playedAt: pausedAt,
+      );
+
+      expect(library.historyEntries.single.updatedAt, replayedAt);
+      expect(library.positionFor('video'), const Duration(minutes: 10));
+      final saved = historyDatabase.entry(LocalHistoryType.video, 'video')!;
+      expect(saved.updatedAt, replayedAt);
+      expect(saved.position, const Duration(minutes: 10).inMilliseconds);
+    });
+  }
+
   test('legacy position preferences are ignored and preserved', () async {
     const legacy = '{"legacy":9000}';
     SharedPreferences.setMockInitialValues({
@@ -118,6 +211,36 @@ void main() {
     library.dispose();
   });
 
+  test('queued saves preserve captured playback time', () async {
+    SharedPreferences.setMockInitialValues({});
+    final historyDatabase = _GatedSaveHistoryDatabase();
+    final library = VideoLibrary(historyDatabase: historyDatabase);
+    addTearDown(library.dispose);
+    final startedAt = DateTime(2026, 12, 30, 20);
+    final pausedAt = DateTime(2026, 12, 30, 20, 15);
+    final firstSave = library.savePosition(
+      'video',
+      Duration.zero,
+      playedAt: startedAt,
+    );
+    await historyDatabase.saveStarted.future;
+    final pausedSave = library.savePosition(
+      'video',
+      const Duration(minutes: 15),
+      playedAt: pausedAt,
+    );
+    final seekSave = library.savePosition('video', const Duration(minutes: 25));
+    historyDatabase.releaseSave.complete();
+    await Future.wait([firstSave, pausedSave, seekSave]);
+
+    expect(library.historyEntries.single.updatedAt, pausedAt);
+    expect(library.positionFor('video'), const Duration(minutes: 25));
+    expect(
+      historyDatabase.entry(LocalHistoryType.video, 'video')?.updatedAt,
+      pausedAt,
+    );
+  });
+
   test(
     'a failed write leaves the saved position available for retry',
     () async {
@@ -126,9 +249,10 @@ void main() {
       final library = VideoLibrary(historyDatabase: historyDatabase);
       addTearDown(library.dispose);
       const position = Duration(seconds: 4);
+      final playedAt = DateTime(2026, 12, 30, 20, 15);
 
       await expectLater(
-        library.savePosition('video', position),
+        library.savePosition('video', position, playedAt: playedAt),
         throwsStateError,
       );
       expect(library.positionFor('video'), Duration.zero);
@@ -139,6 +263,7 @@ void main() {
         historyDatabase.entry(LocalHistoryType.video, 'video')?.position,
         4000,
       );
+      expect(library.historyEntries.single.updatedAt, playedAt);
     },
   );
 

@@ -17,9 +17,10 @@ The Main Screen is available anonymously and presents Audio, Comics, and Setting
 Audio server configuration survives logout, while active credentials and cache
 scope switch to the anonymous identity. Existing audio preference keys remain.
 
-Share the fixed LibraryPageScaffold header and drawer, toolbar components,
-global proxy, logging, theme, language, and Mini Player. Source selection opens
-the source home page. Drawer page order is stored separately in Audio settings
+Share the portrait LibraryPageScaffold header, landscape navigation actions,
+drawer, toolbar components, global proxy, logging, theme, language, and Mini Player.
+Source selection opens the source home page.
+Drawer page order is stored separately in Audio settings
 and Comic settings. Audio and comic details share ADR 0001's route
 and Dock handoff, responsive detail conventions, metadata chips and toolbar actions.
 The fullscreen reader uses an independent route with a stable immersive canvas.
@@ -35,10 +36,20 @@ milliseconds. Downloads retain chapter metadata and per-image completion state.
 
 Built-in Dart adapters implement source capabilities. No JavaScript runtime or
 custom source loader is introduced. Source favorites remain account-owned and
-local favorites remain device-owned. The main favorite action saves both after
-a successful source write; failed source writes are visible errors. Sources may
+local favorites remain device-owned. The bookmark updates only the source
+account, and the star updates only the local library. Each action can be retried
+independently. The reader offers the same two destinations. Sources may
 load metadata and chapter catalogs separately so metadata can appear first.
 Global settings contain Audio settings and Comic settings as independent entries.
+
+Group local comic favorites by full title and the set of credited authors.
+Ignore case and extra whitespace. When either side lacks author credits,
+match by title. For multiple matches, prefer the known source page, then the
+most recent favorite. Never combine two different known author sets through
+an uncredited page. Keep each source's comic ID and open the most recently
+saved source by default. When switching sources, check the target detail page
+if only its listing lacks credits. Reading progress, downloads, and source
+favorites remain tied to the source and comic ID.
 
 ## Consequences
 

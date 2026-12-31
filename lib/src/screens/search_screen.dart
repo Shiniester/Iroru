@@ -1006,6 +1006,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen>
             .localizedLabel(context);
       }(),
       SearchScope.history => s.historyRecord,
+      SearchScope.localFavorites => s.localFavorites,
       SearchScope.playlists => s.playlists,
       SearchScope.downloads => s.downloaded,
     };

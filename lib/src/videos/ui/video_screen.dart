@@ -52,6 +52,12 @@ typedef _VideoPageCacheKey = ({
   String? accountName,
 });
 
+enum VideoHomePage { catalog, localVideos, downloads, history, favorites }
+
+final videoHomePageProvider = StateProvider<VideoHomePage>(
+  (ref) => VideoHomePage.catalog,
+);
+
 class _VideoRecommendationSnapshot {
   const _VideoRecommendationSnapshot({
     required this.videos,
@@ -282,7 +288,8 @@ class _VideoScreenState extends ConsumerState<VideoScreen> {
   String? _pendingAccountReloadUrl;
   ModalRoute<dynamic>? _route;
   bool _selectingLocalVideo = false;
-  bool _showingLocalVideos = false;
+  VideoHomePage _selectedHomePage = VideoHomePage.catalog;
+  bool _initializationScheduled = false;
   final _localVideosKey = GlobalKey<LocalVideosViewState>();
   final ScrollController _scrollController = ScrollController();
   final ScrollController _stagingScrollController = ScrollController();
@@ -320,6 +327,9 @@ class _VideoScreenState extends ConsumerState<VideoScreen> {
   @override
   void initState() {
     super.initState();
+    _selectedHomePage = widget.initialUrl == null
+        ? ref.read(videoHomePageProvider)
+        : VideoHomePage.catalog;
     _sourceKey = widget.sourceKey ?? ref.read(videoSelectedSourceProvider);
     _sourceClient = ref.read(videoSourceClientProvider(_sourceKey));
     _client = ref.read(videoClientProvider);
@@ -335,13 +345,24 @@ class _VideoScreenState extends ConsumerState<VideoScreen> {
     _accountName = _client.accountName;
     _observedSessionGeneration = _client.sessionGeneration;
     _client.addListener(_onClientChanged);
-    if (widget.active) _scheduleInitialize();
+    if (widget.active && _selectedHomePage == VideoHomePage.catalog) {
+      _scheduleInitialize();
+    }
   }
 
   void _scheduleInitialize() {
+    if (_initializationScheduled) return;
+    _initializationScheduled = true;
     _client.cancelBackgroundMirrorProbe();
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted && widget.active) unawaited(_initialize());
+      _initializationScheduled = false;
+      if (mounted &&
+          widget.active &&
+          _selectedHomePage == VideoHomePage.catalog) {
+        unawaited(
+          _dependenciesReady ? _loadPendingCatalogPage() : _initialize(),
+        );
+      }
     });
   }
 
@@ -366,7 +387,7 @@ class _VideoScreenState extends ConsumerState<VideoScreen> {
   void _syncBackgroundMirrorProbe() {
     if (mounted &&
         widget.active &&
-        !_showingLocalVideos &&
+        _selectedHomePage == VideoHomePage.catalog &&
         _sourceKey == 'missav' &&
         _route?.isCurrent == true &&
         _page != null &&
@@ -451,11 +472,17 @@ class _VideoScreenState extends ConsumerState<VideoScreen> {
 
   Future<void> _selectSource(String sourceKey) async {
     if (!videoSourceOptions.any((source) => source.key == sourceKey)) return;
-    _leaveLocalVideos();
+    final sameSource = _sourceKey == sourceKey;
+    _selectHomePage(VideoHomePage.catalog);
     if (ref.read(videoSelectedSourceProvider) != sourceKey) {
       ref.read(videoSelectedSourceProvider.notifier).state = sourceKey;
     }
-    if (_sourceKey != sourceKey) _changeSource(sourceKey);
+    if (!sameSource) _changeSource(sourceKey);
+    if (widget.active &&
+        (!_dependenciesReady ||
+            (sameSource && _page == null && _loadingUrl == null))) {
+      _scheduleInitialize();
+    }
     await StorageService.setString('video_selected_source', sourceKey);
   }
 
@@ -524,7 +551,10 @@ class _VideoScreenState extends ConsumerState<VideoScreen> {
         ModalRoute.of(context)?.isCurrent != false) {
       if (_resumePlaylistCoverAccess()) return;
     }
-    if (!oldWidget.active && widget.active && _page == null) {
+    if (!oldWidget.active &&
+        widget.active &&
+        _page == null &&
+        _selectedHomePage == VideoHomePage.catalog) {
       if (_sourceChangePending) {
         _sourceChangePending = false;
         _scheduleLoadUrl(_sourceClient.defaultCatalogUrl);
@@ -570,12 +600,8 @@ class _VideoScreenState extends ConsumerState<VideoScreen> {
       ]);
       if (!mounted) return;
       _dependenciesReady = true;
-      final url = _sourceChangePending
-          ? _sourceClient.defaultCatalogUrl
-          : _pendingAccountReloadUrl ?? widget.initialUrl ?? _defaultCatalogUrl;
-      _sourceChangePending = false;
-      _pendingAccountReloadUrl = null;
-      await _loadUrl(url);
+      if (_selectedHomePage != VideoHomePage.catalog) return;
+      await _loadPendingCatalogPage();
     } catch (error) {
       if (!mounted) return;
       setState(() {
@@ -583,6 +609,22 @@ class _VideoScreenState extends ConsumerState<VideoScreen> {
         _recordError(error);
       });
     }
+  }
+
+  Future<void> _loadPendingCatalogPage() async {
+    if (_pendingRecommendationReload) {
+      _pendingRecommendationReload = false;
+      _openRecommendations();
+      return;
+    }
+    final url =
+        _pendingAccountReloadUrl ??
+        (_sourceChangePending
+            ? _sourceClient.defaultCatalogUrl
+            : widget.initialUrl ?? _defaultCatalogUrl);
+    _sourceChangePending = false;
+    _pendingAccountReloadUrl = null;
+    await _loadUrl(url, collectionKey: _activeCollectionKey);
   }
 
   void _onClientChanged() {
@@ -1365,7 +1407,13 @@ class _VideoScreenState extends ConsumerState<VideoScreen> {
   Future<void> _openCatalog(VideoLink link) {
     final isMetadataLink = _isMetadataLink(link);
     if (isMetadataLink) return _search(initialFilters: [link]);
-    _leaveLocalVideos();
+    _selectHomePage(VideoHomePage.catalog);
+    if (!_dependenciesReady) {
+      _pendingAccountReloadUrl = link.url;
+      _pendingRecommendationReload = false;
+      _scheduleInitialize();
+      return Future<void>.value();
+    }
     return _loadUrl(link.url);
   }
 
@@ -1378,7 +1426,13 @@ class _VideoScreenState extends ConsumerState<VideoScreen> {
   String get _defaultCatalogUrl => _sourceClient.defaultCatalogUrl;
 
   void _selectRecommendations() {
-    _leaveLocalVideos();
+    _selectHomePage(VideoHomePage.catalog);
+    if (!_dependenciesReady) {
+      _pendingAccountReloadUrl = null;
+      _pendingRecommendationReload = true;
+      _scheduleInitialize();
+      return;
+    }
     _openRecommendations(refresh: _recommendationsActive);
   }
 
@@ -1750,33 +1804,20 @@ class _VideoScreenState extends ConsumerState<VideoScreen> {
     );
   }
 
-  Future<void> _openDownloads() {
-    _pausePlaylistCoverAccess();
-    return pushBottomDockRoute(
-      context,
-      builder: (_) => const VideoDownloadsScreen(),
-    );
-  }
-
-  Future<void> _openLocalHistory() {
-    _pausePlaylistCoverAccess();
-    return pushBottomDockRoute(
-      context,
-      builder: (_) => const VideoLocalHistoryScreen(),
-    );
-  }
-
-  void _selectLocalVideos() {
-    if (_showingLocalVideos) return;
-    _client.cancelBackgroundMirrorProbe();
-    _pausePlaylistCoverAccess();
-    setState(() => _showingLocalVideos = true);
-  }
-
-  void _leaveLocalVideos() {
-    if (!_showingLocalVideos) return;
-    setState(() => _showingLocalVideos = false);
-    _syncBackgroundMirrorProbe();
+  void _selectHomePage(VideoHomePage page) {
+    if (_selectedHomePage == page) return;
+    if (page != VideoHomePage.catalog) {
+      _client.cancelBackgroundMirrorProbe();
+      _pausePlaylistCoverAccess();
+    }
+    setState(() => _selectedHomePage = page);
+    if (widget.initialUrl == null && ref.read(videoHomePageProvider) != page) {
+      ref.read(videoHomePageProvider.notifier).state = page;
+    }
+    if (page == VideoHomePage.catalog && _dependenciesReady) {
+      if (_playlistCoverNeedsReload) _resumePlaylistCoverAccess();
+      _syncBackgroundMirrorProbe();
+    }
   }
 
   Future<void> _openLocalVideo() async {
@@ -2037,13 +2078,22 @@ class _VideoScreenState extends ConsumerState<VideoScreen> {
   }
 
   Future<void> _openCollection(String key) {
-    _leaveLocalVideos();
-    if (_sourceKey == 'jable') {
-      if (key != 'favorites') return Future<void>.value();
-      return _loadUrl(JableAccount.favoritesUrl, collectionKey: 'favorites');
+    _selectHomePage(VideoHomePage.catalog);
+    final url = switch (_sourceKey) {
+      'jable' when key == 'favorites' => JableAccount.favoritesUrl,
+      'jable' => null,
+      'missav' => _client.collectionUrl(key),
+      _ => null,
+    };
+    if (url == null) return Future<void>.value();
+    if (!_dependenciesReady) {
+      _activeCollectionKey = key;
+      _pendingAccountReloadUrl = url;
+      _pendingRecommendationReload = false;
+      _scheduleInitialize();
+      return Future<void>.value();
     }
-    if (_sourceKey != 'missav') return Future<void>.value();
-    return _loadUrl(_client.collectionUrl(key), collectionKey: key);
+    return _loadUrl(url, collectionKey: key);
   }
 
   IconData _directoryIcon(VideoLink link) => switch (link.kind) {
@@ -2527,7 +2577,9 @@ class _VideoScreenState extends ConsumerState<VideoScreen> {
   List<Widget> _drawer(LayoutType layoutType) {
     final s = S.of(context);
     final catalogLinks = _approvedCatalogLinks(s);
-    final displayedPage = _showingLocalVideos ? null : _page;
+    final displayedPage = _selectedHomePage == VideoHomePage.catalog
+        ? _page
+        : null;
     final displayedPath = displayedPage == null
         ? null
         : _catalogPath(displayedPage.url);
@@ -2620,7 +2672,8 @@ class _VideoScreenState extends ConsumerState<VideoScreen> {
               icon: Icons.thumb_up_alt_outlined,
               title: s.videoRecommendedForYou,
               selected:
-                  !_showingLocalVideos && _isDisplayedRecommendationPage(s),
+                  _selectedHomePage == VideoHomePage.catalog &&
+                  _isDisplayedRecommendationPage(s),
               onTap: _selectRecommendations,
             ),
         ],
@@ -2632,10 +2685,10 @@ class _VideoScreenState extends ConsumerState<VideoScreen> {
             key: const ValueKey('video-local-videos'),
             icon: Icons.video_library_outlined,
             title: s.localVideos,
-            selected: _showingLocalVideos,
-            onTap: _selectLocalVideos,
+            selected: _selectedHomePage == VideoHomePage.localVideos,
+            onTap: () => _selectHomePage(VideoHomePage.localVideos),
             children: [
-              if (_showingLocalVideos) ...[
+              if (_selectedHomePage == VideoHomePage.localVideos) ...[
                 LibraryDrawerTile(
                   key: const ValueKey('video-open-local-file'),
                   icon: Icons.insert_drive_file_outlined,
@@ -2652,15 +2705,25 @@ class _VideoScreenState extends ConsumerState<VideoScreen> {
             ],
           ),
           LibraryDrawerTile(
+            key: const ValueKey('video-downloads'),
             icon: Icons.download_outlined,
             title: s.videoDownloads,
-            onTap: _openDownloads,
+            selected: _selectedHomePage == VideoHomePage.downloads,
+            onTap: () => _selectHomePage(VideoHomePage.downloads),
           ),
           LibraryDrawerTile(
             key: const ValueKey('video-local-history'),
             icon: Icons.history,
             title: s.localHistory,
-            onTap: _openLocalHistory,
+            selected: _selectedHomePage == VideoHomePage.history,
+            onTap: () => _selectHomePage(VideoHomePage.history),
+          ),
+          LibraryDrawerTile(
+            key: const ValueKey('video-local-favorites'),
+            icon: Icons.star_outline,
+            title: s.localFavorites,
+            selected: _selectedHomePage == VideoHomePage.favorites,
+            onTap: () => _selectHomePage(VideoHomePage.favorites),
           ),
         ],
       ),
@@ -3100,6 +3163,12 @@ class _VideoScreenState extends ConsumerState<VideoScreen> {
   @override
   Widget build(BuildContext context) {
     final s = S.of(context);
+    if (widget.initialUrl == null) {
+      ref.listen<VideoHomePage>(
+        videoHomePageProvider,
+        (previous, next) => _selectHomePage(next),
+      );
+    }
     ref.listen<String>(videoSelectedSourceProvider, (previous, next) {
       if (next != _sourceKey) _changeSource(next);
     });
@@ -3109,20 +3178,56 @@ class _VideoScreenState extends ConsumerState<VideoScreen> {
       }
     });
     final layoutType = ref.watch(videoBrowseLayoutProvider);
-    final displayedPage = _showingLocalVideos ? null : _page;
+    final displayedPage = _selectedHomePage == VideoHomePage.catalog
+        ? _page
+        : null;
+    final title = switch (_selectedHomePage) {
+      VideoHomePage.catalog => _displayedPageTitle(s),
+      VideoHomePage.localVideos => s.localVideos,
+      VideoHomePage.downloads => s.videoDownloads,
+      VideoHomePage.history => s.localHistory,
+      VideoHomePage.favorites => s.localFavorites,
+    };
+    final VoidCallback? onSearch = switch (_selectedHomePage) {
+      VideoHomePage.catalog => () => _search(),
+      VideoHomePage.localVideos => null,
+      VideoHomePage.downloads => () => unawaited(
+        VideoDownloadsScreen.openSearch(context, ref),
+      ),
+      VideoHomePage.history => () => unawaited(
+        VideoLocalHistoryScreen.openSearch(context, favorites: false),
+      ),
+      VideoHomePage.favorites => () => unawaited(
+        VideoLocalHistoryScreen.openSearch(context, favorites: true),
+      ),
+    };
+    final Widget body = switch (_selectedHomePage) {
+      VideoHomePage.catalog => _content(s, layoutType),
+      VideoHomePage.localVideos => LocalVideosView(
+        key: _localVideosKey,
+        layoutType: layoutType,
+        onOpen: (video) => _playLocalVideo(video.name, video.path),
+      ),
+      VideoHomePage.downloads => const VideoDownloadsScreen(
+        key: ValueKey('video-downloads-body'),
+      ),
+      VideoHomePage.history => const VideoLocalHistoryScreen(
+        key: ValueKey('video-local-history-body'),
+      ),
+      VideoHomePage.favorites => const VideoLocalHistoryScreen.favorites(
+        key: ValueKey('video-local-favorites-body'),
+      ),
+    };
+    final searchHint = _selectedHomePage == VideoHomePage.catalog
+        ? s.videoSearchHint
+        : s.librarySearchHint(title);
     final page = LibraryPageScaffold(
-      title: _showingLocalVideos ? s.localVideos : _displayedPageTitle(s),
-      searchHint: s.videoSearchHint,
-      onSearch: _showingLocalVideos ? null : () => _search(),
+      title: title,
+      searchHint: searchHint,
+      onSearch: onSearch,
       drawerChildren: _drawer(layoutType),
       deferDrawerActions: widget.active,
-      body: _showingLocalVideos
-          ? LocalVideosView(
-              key: _localVideosKey,
-              layoutType: layoutType,
-              onOpen: (video) => _playLocalVideo(video.name, video.path),
-            )
-          : _content(s, layoutType),
+      body: body,
       floatingActionButton:
           displayedPage != null && _isPlaylistPage(displayedPage)
           ? FloatingActionButton.extended(

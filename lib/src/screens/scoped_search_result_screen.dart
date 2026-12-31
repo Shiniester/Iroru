@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
 
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
@@ -15,6 +14,7 @@ import '../models/search_scope_session.dart';
 import '../providers/auth_provider.dart';
 import '../providers/collection_layout_provider.dart';
 import '../providers/download_provider.dart';
+import '../providers/local_favorites_provider.dart';
 import '../providers/my_reviews_provider.dart';
 import '../providers/works_provider.dart' show LayoutType;
 import '../services/download_service.dart';
@@ -28,6 +28,7 @@ import '../utils/work_cover_prefetch.dart';
 import '../widgets/enhanced_work_card.dart';
 import '../widgets/history_work_card.dart';
 import '../widgets/local_history_card.dart';
+import 'audio_local_favorites_screen.dart';
 import 'offline_work_detail_screen.dart';
 import '../widgets/scrollable_appbar.dart';
 import '../widgets/virtualized_sliver_collection.dart';
@@ -185,6 +186,22 @@ class _ScopedSearchResultScreenState
       switch (widget.query.scope) {
         case SearchScope.globalWorks:
           throw StateError('Global work searches use SearchResultScreen.');
+        case SearchScope.localFavorites:
+          final source = localFavoritesProvider(LocalFavoriteType.audio);
+          if (reloadSource) ref.invalidate(source);
+          final favorites = await ref.read(source.future);
+          for (final item in favorites) {
+            if (!_isCurrent(generation, cancelToken)) return;
+            await _acceptEntry(
+              ScopedSearchEntry(
+                work: Work.fromJson(item.details),
+                localFavorite: item,
+              ),
+              generation,
+              cancelToken,
+            );
+          }
+          break;
         case SearchScope.onlineMarks:
           await _loadMarkedWorks(generation, cancelToken);
           break;
@@ -327,6 +344,7 @@ class _ScopedSearchResultScreenState
         );
         break;
       case SearchScope.globalWorks:
+      case SearchScope.localFavorites:
       case SearchScope.onlineMarks:
       case SearchScope.playlists:
         break;
@@ -334,18 +352,10 @@ class _ScopedSearchResultScreenState
   }
 
   Future<String?> _downloadCoverPath(int workId) =>
-      _downloadCoverPathFutures.putIfAbsent(workId, () async {
-        final metadata = await DownloadService.instance.getWorkMetadata(workId);
-        final directory = await DownloadService.instance.getWorkDirectory(
-          workId,
-          metadata: metadata,
-        );
-        final path = DownloadService.instance.localCoverPathForMetadata(
-          directory,
-          metadata,
-        );
-        return path != null && await File(path).exists() ? path : null;
-      });
+      _downloadCoverPathFutures.putIfAbsent(
+        workId,
+        () => DownloadService.instance.getDownloadedCoverPath(workId),
+      );
 
   List<Work> _extractWorks(Map<String, dynamic> response) {
     final raw =
@@ -518,6 +528,7 @@ class _ScopedSearchResultScreenState
       SearchScope.globalWorks => s.navHome,
       SearchScope.onlineMarks => _reviewScopeLabel(context),
       SearchScope.history => s.historyRecord,
+      SearchScope.localFavorites => s.localFavorites,
       SearchScope.playlists => s.playlists,
       SearchScope.downloads => s.downloaded,
     };
@@ -606,6 +617,14 @@ class _ScopedSearchResultScreenState
   ) {
     final work = entry.work;
     final isList = layoutType == LayoutType.list;
+    if (entry.localFavorite case final favorite?) {
+      return LocalFavoriteWorkCard(
+        key: ValueKey(work.id),
+        item: favorite,
+        work: work,
+        layoutType: layoutType,
+      );
+    }
     if (entry.historyRecord != null) {
       return HistoryWorkCard(
         key: ValueKey(work.id),
@@ -701,26 +720,30 @@ class _ScopedSearchResultScreenState
       entry.work.id,
       metadata: metadata,
     );
-    final relativeCoverPath = metadata?['localCoverPath'] as String?;
-    final localCoverPath = DownloadService.instance.localCoverPathForMetadata(
-      directory,
-      metadata,
-    );
     if (!context.mounted) return;
     pushWorkDetailRoute(
       context,
-      builder: (_) => OfflineWorkDetailScreen(
+      builder: (_) => OfflineWorkDetailScreen.fromDownload(
         work: entry.work,
-        localCoverPath: localCoverPath,
-        localCoverRelativePath: relativeCoverPath,
-        localWorkDirPath: directory.path,
-        fileTree: metadata?['children'] as List<dynamic>?,
+        directory: directory,
+        metadata: metadata,
       ),
     );
   }
 
   @override
   Widget build(BuildContext context) {
+    if (widget.query.scope == SearchScope.localFavorites) {
+      ref.listen(localFavoritesProvider(LocalFavoriteType.audio), (
+        previous,
+        next,
+      ) {
+        if (previous?.hasValue == true && !next.isLoading) {
+          _previousMatchingEntries.clear();
+          _runSearch();
+        }
+      });
+    }
     ref.listen(
       authProvider.select(
         (value) => (value.host, value.token, value.currentUser?.name),
@@ -757,7 +780,9 @@ class _ScopedSearchResultScreenState
         final listCoverSize = layoutType == LayoutType.list
             ? collectionListCoverSizeForTitle(
                 context,
-                titleStyle: widget.query.scope == SearchScope.history
+                titleStyle:
+                    widget.query.scope == SearchScope.history ||
+                        widget.query.scope == SearchScope.localFavorites
                     ? localHistoryCardTitleStyle(context)
                     : enhancedWorkCardListTitleStyle(context),
               )

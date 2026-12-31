@@ -1156,6 +1156,7 @@ class _ComicGridState extends ConsumerState<ComicGrid> {
       onRemove: widget.onLongPress == null
           ? null
           : () => widget.onLongPress!(comic),
+      historyTime: progress.updatedAt,
       progressTitle: progress.chapterTitle,
       progressText: s.comicPreviewPage(progress.page + 1),
       progressValue: progressValue,

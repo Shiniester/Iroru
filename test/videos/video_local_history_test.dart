@@ -12,6 +12,8 @@ import 'package:iroru/src/models/download_task_change.dart';
 import 'package:iroru/src/providers/audio_provider.dart';
 import 'package:iroru/src/providers/auth_provider.dart';
 import 'package:iroru/src/providers/download_provider.dart';
+import 'package:iroru/src/providers/local_favorites_provider.dart';
+import 'package:iroru/src/providers/unified_search_history_provider.dart';
 import 'package:iroru/src/providers/works_provider.dart';
 import 'package:iroru/src/services/kikoeru_api_service.dart'
     show KikoeruApiService;
@@ -20,6 +22,7 @@ import 'package:iroru/src/services/storage_service.dart';
 import 'package:iroru/src/videos/missav_client.dart';
 import 'package:iroru/src/videos/ui/video_details_screen.dart';
 import 'package:iroru/src/videos/ui/video_local_history_screen.dart';
+import 'package:iroru/src/videos/ui/video_search_screen.dart';
 import 'package:iroru/src/videos/ui/file_video_playback_screen.dart';
 import 'package:iroru/src/videos/video_browse_preferences.dart';
 import 'package:iroru/src/videos/video_download_task.dart';
@@ -31,6 +34,7 @@ import 'package:iroru/src/widgets/app_navigation_scope.dart';
 import 'package:iroru/src/widgets/local_history_card.dart';
 
 import 'local_history_database_fake.dart';
+import '../helpers/fake_local_favorites_database.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -43,7 +47,7 @@ void main() {
     tester,
   ) async {
     final fixture = await _fixture();
-    final now = DateTime.now();
+    final now = DateTime(2026, 12, 31, 20, 18);
     await fixture.historyDatabase.save(
       LocalHistoryType.video,
       LocalHistoryEntry(
@@ -106,6 +110,8 @@ void main() {
     ]);
     expect(find.text('02:03 / 05:00'), findsOneWidget);
     expect(find.text('00:42'), findsOneWidget);
+    expect(find.text('2026-12-31 20:15'), findsOneWidget);
+    expect(find.text('2026-12-29 20:18'), findsOneWidget);
     expect(
       cards.every((card) => card.layoutType == LayoutType.bigGrid),
       isTrue,
@@ -120,6 +126,7 @@ void main() {
     await tester.pump();
     cards = tester.widgetList<LocalHistoryCard>(find.byType(LocalHistoryCard));
     expect(cards.every((card) => card.layoutType == LayoutType.list), isTrue);
+    expect(find.text('2026-12-31 20:15'), findsOneWidget);
 
     await container
         .read(videoBrowseLayoutProvider.notifier)
@@ -130,6 +137,7 @@ void main() {
       cards.every((card) => card.layoutType == LayoutType.smallGrid),
       isTrue,
     );
+    expect(find.text('2026-12-31 20:15'), findsOneWidget);
   });
 
   testWidgets('opening a card passes its downloaded task to video details', (
@@ -448,6 +456,368 @@ void main() {
     expect(fixture.library.positionFor(videoId), const Duration(seconds: 30));
     await tester.pumpWidget(const SizedBox.shrink());
   });
+
+  testWidgets('local favorites reopen from saved metadata and remove locally', (
+    tester,
+  ) async {
+    final fixture = await _fixture();
+    const favorite = LocalMediaItem(
+      id: 'favorite-video',
+      details: {
+        'title': 'Favorite video',
+        'sourceKey': 'missav',
+        'videoId': 'favorite-video',
+        'storageKey': 'favorite-video',
+        'pageUrl': 'https://missav.ai/en/favorite-video',
+      },
+    );
+    await fixture.favoritesDatabase.save(LocalFavoriteType.video, favorite);
+    await fixture.historyDatabase.save(
+      LocalHistoryType.video,
+      LocalHistoryEntry(
+        id: favorite.id,
+        position: 12000,
+        updatedAt: DateTime(2026, 12, 31, 20, 15),
+        details: favorite.details,
+      ),
+    );
+
+    await tester.pumpWidget(_app(fixture, showFavorites: true));
+    await tester.pumpAndSettle();
+    final card = find.byKey(
+      const ValueKey('video-local-favorite-favorite-video'),
+    );
+    expect(find.text('Favorite video'), findsOneWidget);
+    expect(find.text('2026-12-31 20:15'), findsNothing);
+    expect(tester.widget<LocalHistoryCard>(card).sourceLabel, 'MissAV');
+
+    tester.widget<LocalHistoryCard>(card).onOpen();
+    await _pumpUntilFound(tester, find.byType(VideoDetailsScreen));
+    expect(
+      tester
+          .widget<VideoDetailsScreen>(find.byType(VideoDetailsScreen))
+          .video
+          .id,
+      'favorite-video',
+    );
+    Navigator.of(tester.element(find.byType(VideoDetailsScreen))).pop();
+    await tester.pumpAndSettle();
+
+    final s = S.of(tester.element(find.byType(VideoLocalHistoryScreen)));
+    await tester.tap(find.byTooltip(s.removeLocalFavorite));
+    await tester.pumpAndSettle();
+    expect(find.text(s.noLocalFavorites), findsOneWidget);
+    expect(
+      fixture.historyDatabase.entry(LocalHistoryType.video, favorite.id),
+      isNotNull,
+    );
+    expect(
+      await fixture.favoritesDatabase.contains(
+        LocalFavoriteType.video,
+        favorite.id,
+      ),
+      isFalse,
+    );
+  });
+
+  testWidgets(
+    'local history search matches catalog numbers and file names without opening a source search',
+    (tester) async {
+      final fixture = await _fixture();
+      await fixture.historyDatabase.save(
+        LocalHistoryType.video,
+        LocalHistoryEntry(
+          id: 'catalog-entry',
+          position: 42000,
+          updatedAt: DateTime(2026, 12, 31),
+          details: const {
+            'title': 'ABC123 Catalogue title',
+            'sourceKey': 'missav',
+            'pageUrl': 'https://missav.ai/en/catalog-entry',
+          },
+        ),
+      );
+      await fixture.historyDatabase.save(
+        LocalHistoryType.video,
+        LocalHistoryEntry(
+          id: 'file-entry',
+          position: 0,
+          updatedAt: DateTime(2026, 12, 30),
+          details: const {
+            'title': 'File-backed video',
+            'sourceKey': 'local-file',
+            'localPath': r'C:\library\Holiday Clip.mp4',
+          },
+        ),
+      );
+      await fixture.historyDatabase.save(
+        LocalHistoryType.video,
+        LocalHistoryEntry(
+          id: 'other-entry',
+          position: 0,
+          updatedAt: DateTime(2026, 12, 29),
+          details: const {
+            'title': 'Unrelated video',
+            'sourceKey': 'missav',
+            'videoId': 'xyz-456-preview',
+          },
+        ),
+      );
+
+      await tester.pumpWidget(_app(fixture));
+      await tester.pumpAndSettle();
+      unawaited(
+        VideoLocalHistoryScreen.openSearch(
+          tester.element(find.byType(VideoLocalHistoryScreen)),
+          favorites: false,
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final results = find.descendant(
+        of: find.byType(VideoSearchScreen),
+        matching: find.byType(LocalHistoryCard),
+      );
+      await _submitSearch(tester, 'abc-123');
+      final card = tester.widget<LocalHistoryCard>(results);
+      expect(card.title, 'ABC123 Catalogue title');
+      expect(card.onResume, isNotNull);
+      expect(find.text('00:42'), findsOneWidget);
+
+      await _submitSearch(tester, 'xYz456');
+      expect(tester.widget<LocalHistoryCard>(results).title, 'Unrelated video');
+      await _submitSearch(tester, 'holiday clip');
+      expect(
+        tester.widget<LocalHistoryCard>(results).title,
+        'File-backed video',
+      );
+      await _submitSearch(tester, 'library');
+      expect(results, findsNothing);
+    },
+  );
+
+  testWidgets('local history and favorite searches keep separate histories', (
+    tester,
+  ) async {
+    final fixture = await _fixture();
+    const favorite = LocalMediaItem(
+      id: 'catalog:ABC-123',
+      details: {
+        'title': 'Shared catalogue title',
+        'sourceKey': 'missav',
+        'videoId': 'abc123',
+        'pageUrl': 'https://missav.ai/en/abc123',
+      },
+    );
+    await fixture.historyDatabase.save(
+      LocalHistoryType.video,
+      LocalHistoryEntry(
+        id: 'history-shared-video',
+        position: 0,
+        updatedAt: DateTime(2026, 12, 31),
+        details: favorite.details,
+      ),
+    );
+    await fixture.favoritesDatabase.save(LocalFavoriteType.video, favorite);
+    await tester.pumpWidget(_app(fixture));
+    await tester.pumpAndSettle();
+
+    unawaited(
+      VideoLocalHistoryScreen.openSearch(
+        tester.element(find.byType(VideoLocalHistoryScreen)),
+        favorites: false,
+      ),
+    );
+    await tester.pumpAndSettle();
+    await _submitSearch(tester, 'shared');
+
+    final searchContainer = ProviderScope.containerOf(
+      tester.element(find.byType(VideoSearchScreen)),
+    );
+    const localHistoryContext = UnifiedSearchHistoryContext(
+      contentType: 'video',
+      entryScope: 'local-history',
+      source: 'local',
+    );
+    const localFavoritesContext = UnifiedSearchHistoryContext(
+      contentType: 'video',
+      entryScope: 'local-favorites',
+      source: 'local',
+    );
+    const sourceSearchContext = UnifiedSearchHistoryContext(
+      contentType: 'video',
+      entryScope: 'source-directory',
+      source: 'missav',
+    );
+    await searchContainer.read(unifiedSearchHistoryProvider.notifier).load();
+    expect(
+      searchContainer
+          .read(unifiedSearchHistoryProvider)
+          .itemsFor(localHistoryContext),
+      hasLength(1),
+    );
+    expect(
+      searchContainer
+          .read(unifiedSearchHistoryProvider)
+          .itemsFor(localFavoritesContext),
+      isEmpty,
+    );
+    expect(
+      searchContainer
+          .read(unifiedSearchHistoryProvider)
+          .itemsFor(sourceSearchContext),
+      isEmpty,
+    );
+
+    Navigator.of(tester.element(find.byType(VideoSearchScreen))).pop();
+    await tester.pumpAndSettle();
+    unawaited(
+      VideoLocalHistoryScreen.openSearch(
+        tester.element(find.byType(VideoLocalHistoryScreen)),
+        favorites: true,
+      ),
+    );
+    await tester.pumpAndSettle();
+    await _submitSearch(tester, 'shared');
+    expect(
+      searchContainer
+          .read(unifiedSearchHistoryProvider)
+          .itemsFor(localHistoryContext),
+      hasLength(1),
+    );
+    expect(
+      searchContainer
+          .read(unifiedSearchHistoryProvider)
+          .itemsFor(localFavoritesContext),
+      hasLength(1),
+    );
+
+    final s = S.of(tester.element(find.byType(VideoSearchScreen)));
+    await tester.tap(find.byTooltip(s.removeLocalFavorite));
+    await tester.pumpAndSettle();
+    expect(
+      find.descendant(
+        of: find.byType(VideoSearchScreen),
+        matching: find.byType(LocalHistoryCard),
+      ),
+      findsNothing,
+    );
+    expect(find.text(s.noResults), findsOneWidget);
+  });
+
+  testWidgets(
+    'a merged star opens the saved pages with source-specific downloads',
+    (tester) async {
+      final fixture = await _fixture();
+      const primary = VideoItem(
+        id: 'abc-123-chinese-subtitle',
+        title: 'ABC-123 Title',
+        pageUrl: 'https://missav.ai/en/abc-123-chinese-subtitle',
+      );
+      const alternate = VideoItem(
+        id: 'alternate',
+        title: 'ABC-123 Other source',
+        sourceKey: 'jable',
+        pageUrl: 'https://jable.tv/videos/alternate/',
+      );
+      final task = VideoDownloadTask(
+        id: primary.storageKey,
+        video: primary,
+        quality: 'Source',
+        isHls: false,
+        status: VideoDownloadStatus.completed,
+        progress: 1,
+        localPath: '/downloads/abc-123.mp4',
+      );
+      fixture.downloads.register(task);
+      Map<String, Object?> details(VideoItem video) => {
+        'videoId': video.id,
+        'sourceKey': video.sourceKey,
+        'storageKey': video.storageKey,
+        'title': video.title,
+        'pageUrl': video.pageUrl,
+      };
+      await fixture.favoritesDatabase.save(
+        LocalFavoriteType.video,
+        LocalMediaItem(
+          id: primary.localFavoriteId,
+          details: {...details(primary), 'alternateVideo': details(alternate)},
+        ),
+      );
+      await tester.pumpWidget(_app(fixture, showFavorites: true));
+      await tester.pumpAndSettle();
+      final card = find.byType(LocalHistoryCard);
+      expect(card, findsOneWidget);
+      tester.widget<LocalHistoryCard>(card).onOpen();
+      await _pumpUntilFound(tester, find.byType(VideoDetailsScreen));
+      final screen = tester.widget<VideoDetailsScreen>(
+        find.byType(VideoDetailsScreen),
+      );
+      expect(screen.video.storageKey, primary.storageKey);
+      expect(screen.downloadedTask, same(task));
+      expect(screen.alternateVideo?.storageKey, alternate.storageKey);
+      expect(screen.alternateVideo?.pageUrl, alternate.pageUrl);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets('missing local file favorite can still be removed', (
+    tester,
+  ) async {
+    final fixture = await _fixture();
+    final directory = Directory.systemTemp.createTempSync(
+      'iroru-video-favorite-missing-',
+    );
+    addTearDown(() => directory.deleteSync(recursive: true));
+    final missingPath =
+        '${directory.path}${Platform.pathSeparator}missing-video.mp4';
+    final favorite = LocalMediaItem(
+      id: 'local-file:${Uri.encodeComponent(missingPath)}',
+      details: {
+        'title': 'Missing local video',
+        'sourceKey': 'local-file',
+        'localPath': missingPath,
+      },
+    );
+    await fixture.favoritesDatabase.save(LocalFavoriteType.video, favorite);
+
+    await tester.pumpWidget(_app(fixture, showFavorites: true));
+    await tester.pumpAndSettle();
+    final card = find.byKey(ValueKey('video-local-favorite-${favorite.id}'));
+    expect(tester.widget<LocalHistoryCard>(card).sourceLabel, 'Local videos');
+    final s = S.of(tester.element(find.byType(VideoLocalHistoryScreen)));
+    await tester.tap(find.text('Missing local video'));
+    final missingNotice = find.text(s.videoFileNotExist);
+    for (var i = 0; i < 30 && missingNotice.evaluate().isEmpty; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 10)),
+      );
+      await tester.pump();
+    }
+    expect(missingNotice, findsOneWidget);
+    expect(find.text('Missing local video'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 4));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip(s.removeLocalFavorite));
+    await tester.pumpAndSettle();
+    expect(find.text(s.noLocalFavorites), findsOneWidget);
+    expect(
+      await fixture.favoritesDatabase.contains(
+        LocalFavoriteType.video,
+        favorite.id,
+      ),
+      isFalse,
+    );
+  });
+}
+
+Future<void> _submitSearch(WidgetTester tester, String query) async {
+  await tester.enterText(
+    find.byKey(const ValueKey('video-search-input')),
+    query,
+  );
+  await tester.tap(find.byKey(const ValueKey('video-search-submit')));
+  await tester.pumpAndSettle();
 }
 
 Future<void> _pumpUntilFound(WidgetTester tester, Finder finder) async {
@@ -462,6 +832,7 @@ Widget _app(
   _HistoryFixture fixture, {
   AuthState auth = const AuthState(),
   List<DownloadTask> workTasks = const [],
+  bool showFavorites = false,
 }) => ProviderScope(
   overrides: [
     authProvider.overrideWith((ref) => _HistoryAuth(auth)),
@@ -470,6 +841,7 @@ Widget _app(
     videoClientProvider.overrideWith((ref) => fixture.client),
     videoLibraryProvider.overrideWith((ref) => fixture.library),
     videoDownloadsProvider.overrideWith((ref) => fixture.downloads),
+    localFavoritesDatabaseProvider.overrideWithValue(fixture.favoritesDatabase),
     currentTrackProvider.overrideWith((ref) => Stream.value(null)),
   ],
   child: MaterialApp(
@@ -477,7 +849,11 @@ Widget _app(
     supportedLocales: S.supportedLocales,
     localizationsDelegates: S.localizationsDelegates,
     theme: ThemeData(useMaterial3: true),
-    home: const VideoLocalHistoryScreen(),
+    home: Scaffold(
+      body: showFavorites
+          ? const VideoLocalHistoryScreen.favorites()
+          : const VideoLocalHistoryScreen(),
+    ),
   ),
 );
 
@@ -517,16 +893,19 @@ class _HistoryFixture {
     required this.library,
     required this.downloads,
     required this.historyDatabase,
+    required this.favoritesDatabase,
   });
 
   final MissavClient client;
   final VideoLibrary library;
   final _HistoryDownloads downloads;
   final FakeLocalHistoryDatabase historyDatabase;
+  final FakeLocalFavoritesDatabase favoritesDatabase;
 }
 
 Future<_HistoryFixture> _fixture({bool gateWorkInitialization = false}) async {
   final historyDatabase = FakeLocalHistoryDatabase();
+  final favoritesDatabase = FakeLocalFavoritesDatabase();
   final preferences = await SharedPreferences.getInstance();
   final library = gateWorkInitialization
       ? _GatedWorkInitializationVideoLibrary(
@@ -544,6 +923,7 @@ Future<_HistoryFixture> _fixture({bool gateWorkInitialization = false}) async {
     library: library,
     downloads: downloads,
     historyDatabase: historyDatabase,
+    favoritesDatabase: favoritesDatabase,
   );
 }
 

@@ -5,6 +5,7 @@ import 'package:iroru/src/widgets/local_history_card.dart';
 
 void main() {
   for (final (width, layout) in [
+    (320.0, LayoutType.smallGrid),
     (360.0, LayoutType.list),
     (360.0, LayoutType.smallGrid),
     (1024.0, LayoutType.list),
@@ -24,7 +25,7 @@ void main() {
       final cardWidth = layout == LayoutType.list
           ? width - 16
           : width < 600
-          ? 152.0
+          ? (width - 32) / 3
           : 224.0;
 
       await tester.pumpWidget(
@@ -50,6 +51,7 @@ void main() {
                     onResume: () => resumeCount++,
                     resumeLabel: 'Resume',
                     onRemove: () => removeCount++,
+                    historyTime: DateTime(2026, 12, 31, 20, 15),
                     progressTitle: 'Chapter 2',
                     progressText: progress,
                     progressTrailing: '12 / 24',
@@ -62,6 +64,12 @@ void main() {
         ),
       );
 
+      final time = find.text('2026-12-31 20:15');
+      expect(time, findsOneWidget);
+      expect(
+        tester.getBottomLeft(time).dy,
+        lessThan(tester.getTopLeft(find.text('Chapter 2')).dy),
+      );
       final progressFinder = find.text(progress);
       expect(
         tester.getTopLeft(progressFinder).dy,

@@ -25,6 +25,80 @@ import 'video_screen.dart';
 class VideoDownloadsScreen extends ConsumerStatefulWidget {
   const VideoDownloadsScreen({super.key});
 
+  static Future<void> openSearch(BuildContext context, WidgetRef ref) async {
+    final s = S.of(context);
+    final downloads = ref.read(videoDownloadsProvider);
+    final client = ref.read(videoClientProvider);
+    VideoDownloadTask? taskFor(VideoItem video) {
+      for (final task in downloads.tasks) {
+        if (task.id == video.storageKey) return task;
+      }
+      return null;
+    }
+
+    await pushWorkDetailRoute(
+      context,
+      builder: (_) => GlobalAudioPlayerWrapper(
+        child: VideoSearchScreen(
+          title: s.videoDownloads,
+          historyContext: const UnifiedSearchHistoryContext(
+            contentType: 'video',
+            entryScope: 'downloads',
+            source: 'missav',
+          ),
+          search: (query, filters, _) async {
+            assert(filters.isEmpty);
+            final normalized = query.toLowerCase();
+            final matches = downloads.tasks
+                .where(
+                  (task) =>
+                      task.video.title.toLowerCase().contains(normalized) ||
+                      task.video.storageKey.toLowerCase().contains(normalized),
+                )
+                .map((task) => task.video)
+                .toList(growable: false);
+            return VideoSearchResults.collection(matches);
+          },
+          browsePage: client.browse,
+          canOpenVideo: (video) {
+            final task = taskFor(video);
+            return task?.status == VideoDownloadStatus.completed &&
+                task?.localPath?.isNotEmpty == true;
+          },
+          itemBuilder: (context, video, layoutType, onTap) {
+            final task = taskFor(video);
+            return VideoCard(
+              video: video,
+              layoutType: layoutType,
+              onTap: onTap,
+              subtitle: layoutType == LayoutType.list && task != null
+                  ? '${_downloadStatus(task, s)} · ${task.quality}'
+                  : null,
+              onOpenLink: (link) => unawaited(
+                pushBottomDockRoute(
+                  context,
+                  builder: (_) => VideoScreen.catalog(
+                    url: link.url,
+                    sourceKey: video.sourceKey,
+                  ),
+                ),
+              ),
+            );
+          },
+          onOpenVideo: (searchContext, video) {
+            final task = taskFor(video);
+            if (task == null) return;
+            pushWorkDetailRoute(
+              searchContext,
+              builder: (_) =>
+                  VideoDetailsScreen(video: task.video, downloadedTask: task),
+            );
+          },
+        ),
+      ),
+    );
+  }
+
   @override
   ConsumerState<VideoDownloadsScreen> createState() =>
       _VideoDownloadsScreenState();
@@ -135,7 +209,7 @@ class _VideoDownloadsScreenState extends ConsumerState<VideoDownloadsScreen> {
         final completed =
             task.status == VideoDownloadStatus.completed &&
             task.localPath?.isNotEmpty == true;
-        final status = _status(task, s);
+        final status = _downloadStatus(task, s);
         final titleStyle = Theme.of(context).textTheme.titleSmall;
         final coverSize = collectionListCoverSizeForTitle(
           context,
@@ -296,79 +370,6 @@ class _VideoDownloadsScreenState extends ConsumerState<VideoDownloadsScreen> {
     builder: (_) => VideoDetailsScreen(video: task.video, downloadedTask: task),
   );
 
-  Future<void> _searchDownloads(VideoDownloads downloads) async {
-    final s = S.of(context);
-    final client = ref.read(videoClientProvider);
-    VideoDownloadTask? taskFor(VideoItem video) {
-      for (final task in downloads.tasks) {
-        if (task.id == video.storageKey) return task;
-      }
-      return null;
-    }
-
-    await pushWorkDetailRoute(
-      context,
-      builder: (_) => GlobalAudioPlayerWrapper(
-        child: VideoSearchScreen(
-          title: s.videoDownloads,
-          historyContext: const UnifiedSearchHistoryContext(
-            contentType: 'video',
-            entryScope: 'downloads',
-            source: 'missav',
-          ),
-          search: (query, filters, _) async {
-            assert(filters.isEmpty);
-            final normalized = query.toLowerCase();
-            final matches = downloads.tasks
-                .where(
-                  (task) =>
-                      task.video.title.toLowerCase().contains(normalized) ||
-                      task.video.storageKey.toLowerCase().contains(normalized),
-                )
-                .map((task) => task.video)
-                .toList(growable: false);
-            return VideoSearchResults.collection(matches);
-          },
-          browsePage: client.browse,
-          canOpenVideo: (video) {
-            final task = taskFor(video);
-            return task?.status == VideoDownloadStatus.completed &&
-                task?.localPath?.isNotEmpty == true;
-          },
-          itemBuilder: (context, video, layoutType, onTap) {
-            final task = taskFor(video);
-            return VideoCard(
-              video: video,
-              layoutType: layoutType,
-              onTap: onTap,
-              subtitle: layoutType == LayoutType.list && task != null
-                  ? '${_status(task, s)} · ${task.quality}'
-                  : null,
-              onOpenLink: (link) => unawaited(
-                pushBottomDockRoute(
-                  context,
-                  builder: (_) => VideoScreen.catalog(
-                    url: link.url,
-                    sourceKey: video.sourceKey,
-                  ),
-                ),
-              ),
-            );
-          },
-          onOpenVideo: (searchContext, video) {
-            final task = taskFor(video);
-            if (task == null) return;
-            pushWorkDetailRoute(
-              searchContext,
-              builder: (_) =>
-                  VideoDetailsScreen(video: task.video, downloadedTask: task),
-            );
-          },
-        ),
-      ),
-    );
-  }
-
   Future<void> _openSource(String url) async {
     final uri = Uri.tryParse(url);
     if (uri == null) return;
@@ -381,40 +382,26 @@ class _VideoDownloadsScreenState extends ConsumerState<VideoDownloadsScreen> {
     }
   }
 
-  String _status(VideoDownloadTask task, S s) => switch (task.status) {
-    VideoDownloadStatus.queued => s.videoDownloadQueued,
-    VideoDownloadStatus.downloading => s.videoDownloadInProgress,
-    VideoDownloadStatus.paused => s.videoDownloadPaused,
-    VideoDownloadStatus.failed => s.videoDownloadFailedStatus,
-    VideoDownloadStatus.completed => s.videoDownloadCompleted,
-  };
-
   @override
   Widget build(BuildContext context) {
     final s = S.of(context);
     final downloads = ref.watch(videoDownloadsProvider);
     final tasks = downloads.tasks;
     final pageSize = ref.watch(pageSizeProvider);
-    return GlobalAudioPlayerWrapper(
-      child: Scaffold(
-        appBar: AppBar(
-          title: Text(s.videoDownloads),
-          actions: [
-            IconButton(
-              tooltip: s.search,
-              icon: const Icon(Icons.search),
-              onPressed: () => _searchDownloads(downloads),
-            ),
-          ],
-        ),
-        body: !_ready
-            ? const Center(child: CircularProgressIndicator())
-            : _initializationFailed
-            ? Center(child: Text(s.videoDownloadFailed))
-            : tasks.isEmpty
-            ? Center(child: Text(s.noDownloadTasks))
-            : _downloadsList(s, downloads, tasks, pageSize),
-      ),
-    );
+    return !_ready
+        ? const Center(child: CircularProgressIndicator())
+        : _initializationFailed
+        ? Center(child: Text(s.videoDownloadFailed))
+        : tasks.isEmpty
+        ? Center(child: Text(s.noDownloadTasks))
+        : _downloadsList(s, downloads, tasks, pageSize);
   }
 }
+
+String _downloadStatus(VideoDownloadTask task, S s) => switch (task.status) {
+  VideoDownloadStatus.queued => s.videoDownloadQueued,
+  VideoDownloadStatus.downloading => s.videoDownloadInProgress,
+  VideoDownloadStatus.paused => s.videoDownloadPaused,
+  VideoDownloadStatus.failed => s.videoDownloadFailedStatus,
+  VideoDownloadStatus.completed => s.videoDownloadCompleted,
+};

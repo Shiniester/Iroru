@@ -18,6 +18,7 @@ import 'package:iroru/src/models/work.dart';
 import 'package:iroru/src/providers/audio_provider.dart';
 import 'package:iroru/src/providers/auth_provider.dart';
 import 'package:iroru/src/providers/download_provider.dart';
+import 'package:iroru/src/providers/local_favorites_provider.dart';
 import 'package:iroru/src/providers/lyric_provider.dart';
 import 'package:iroru/src/providers/update_provider.dart';
 import 'package:iroru/src/services/audio_player_service.dart';
@@ -40,9 +41,11 @@ import 'package:iroru/src/widgets/app_bottom_dock_transition.dart';
 import 'package:iroru/src/widgets/file_explorer_widget.dart';
 import 'package:iroru/src/widgets/mini_player.dart';
 import 'package:iroru/src/widgets/offline_file_explorer_widget.dart';
+import 'package:iroru/src/widgets/local_favorite_button.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'local_history_database_fake.dart';
+import '../helpers/fake_local_favorites_database.dart';
 
 const _audioTrack = AudioTrack(
   id: 'background-audio',
@@ -121,9 +124,15 @@ class _TrackingVideoLibrary extends VideoLibrary {
     String videoId,
     Duration position, {
     Map<String, Object?> details = const {},
+    DateTime? playedAt,
   }) {
     savePositionCount++;
-    return super.savePosition(videoId, position, details: details);
+    return super.savePosition(
+      videoId,
+      position,
+      details: details,
+      playedAt: playedAt,
+    );
   }
 }
 
@@ -379,16 +388,18 @@ void main() {
           url: 'https://catalog.test/video.mp4',
         );
         final s = await S.delegate.load(const Locale('en'));
+        final favoritesDatabase = FakeLocalFavoritesDatabase();
+        final workVideoId = workVideoPlaybackId(
+          sourceIdentity: workVideoSourceIdentity(
+            workId: 42,
+            host: 'https://server.test/kikoeru',
+          ),
+          workId: 42,
+          fileIdentity: 'Disc 1/clip.mp4',
+        );
 
         Widget workPage() => FileVideoPlaybackScreen(
-          videoId: workVideoPlaybackId(
-            sourceIdentity: workVideoSourceIdentity(
-              workId: 42,
-              host: 'https://server.test/kikoeru',
-            ),
-            workId: 42,
-            fileIdentity: 'Disc 1/clip.mp4',
-          ),
+          videoId: workVideoId,
           fileName: 'clip.mp4',
           folderPath: 'Disc 1',
           fileIdentity: 'Disc 1/clip.mp4',
@@ -427,6 +438,9 @@ void main() {
             overrides: [
               authProvider.overrideWith((ref) => _TestAuth()),
               videoLibraryProvider.overrideWith((ref) => library),
+              localFavoritesDatabaseProvider.overrideWithValue(
+                favoritesDatabase,
+              ),
               currentTrackProvider.overrideWith(
                 (ref) => Stream.value(_audioTrack),
               ),
@@ -508,6 +522,22 @@ void main() {
         expect(find.text(s.videoPlaybackFailed), findsOneWidget);
         expect(find.text(s.videoOpenSource), findsNothing);
         expect(workSession.loadStreamCount, 1);
+
+        final localFavorite = tester.widget<LocalFavoriteButton>(
+          find.byType(LocalFavoriteButton),
+        );
+        expect(localFavorite.item.id, workVideoId);
+        expect(localFavorite.item.details['sourceKey'], 'work');
+        expect(localFavorite.item.details.containsKey('streams'), isFalse);
+        await tester.tap(find.byTooltip(s.addLocalFavorite));
+        await tester.pumpAndSettle();
+        final savedFavorite = (await favoritesDatabase.list(
+          LocalFavoriteType.video,
+        )).single;
+        expect(savedFavorite.id, workVideoId);
+        expect(savedFavorite.details['fileIdentity'], 'Disc 1/clip.mp4');
+        expect(savedFavorite.details.containsKey('streams'), isFalse);
+        expect(savedFavorite.details.containsKey('url'), isFalse);
 
         tester
             .widget<IconButton>(
@@ -981,6 +1011,7 @@ void main() {
         });
 
         final historyDatabase = FakeLocalHistoryDatabase();
+        final favoritesDatabase = FakeLocalFavoritesDatabase();
         final s = await S.delegate.load(const Locale('en'));
         final library = _TrackingVideoLibrary(
           preferences: await SharedPreferences.getInstance(),
@@ -998,7 +1029,12 @@ void main() {
 
         await tester.pumpWidget(
           ProviderScope(
-            overrides: [videoLibraryProvider.overrideWith((ref) => library)],
+            overrides: [
+              videoLibraryProvider.overrideWith((ref) => library),
+              localFavoritesDatabaseProvider.overrideWithValue(
+                favoritesDatabase,
+              ),
+            ],
             child: MaterialApp(
               locale: const Locale('en'),
               supportedLocales: S.supportedLocales,
@@ -1031,6 +1067,16 @@ void main() {
         expect(player.appTabIndex, appVideoTabIndex);
         expect(find.text('Root'), findsNothing);
         expect(find.text('local.mp4'), findsWidgets);
+
+        await tester.tap(find.byTooltip(s.addLocalFavorite));
+        await tester.pumpAndSettle();
+        final savedFavorite = (await favoritesDatabase.list(
+          LocalFavoriteType.video,
+        )).single;
+        expect(savedFavorite.id, player.videoId);
+        expect(savedFavorite.details['sourceKey'], 'local-file');
+        expect(savedFavorite.details['localPath'], localPath);
+        expect(savedFavorite.details.containsKey('streams'), isFalse);
 
         await tester.tap(
           find.byKey(const ValueKey('video-fullscreen-control')),

@@ -21,6 +21,7 @@ import 'package:iroru/src/models/work.dart';
 import 'package:iroru/src/providers/audio_provider.dart';
 import 'package:iroru/src/providers/auth_provider.dart';
 import 'package:iroru/src/providers/lyric_provider.dart';
+import 'package:iroru/src/providers/local_favorites_provider.dart';
 import 'package:iroru/src/services/audio_player_service.dart';
 import 'package:iroru/src/services/local_history_database.dart';
 import 'package:iroru/src/services/remote_asset_cache.dart';
@@ -50,6 +51,7 @@ import 'package:iroru/src/widgets/app_navigation_shell.dart';
 import 'package:iroru/src/widgets/responsive_dialog.dart';
 import 'package:iroru/src/widgets/work_detail/work_title_header.dart';
 import 'package:iroru/src/widgets/work_detail/work_metadata_sections.dart';
+import '../helpers/fake_local_favorites_database.dart';
 
 import '../support/linux_golden_file_comparator.dart';
 import 'local_history_database_fake.dart';
@@ -120,6 +122,332 @@ void main() {
     messenger.setMockMethodCallHandler(videoPlayerChannel, null);
     messenger.setMockMethodCallHandler(SystemChannels.platform, null);
   });
+
+  _testPlayerWidget(
+    'local video favorite is independent from the source favorite',
+    (tester) async {
+      const video = VideoItem(
+        id: 'abc123-missav',
+        title: 'ABC123 Fixture video',
+        pageUrl: 'https://missav.ai/cn/abc123-missav',
+      );
+      final client = _TestMissavClient(_details())
+        ..detailsForVideo = (video) =>
+            VideoDetails(video: video, streams: _details().streams);
+      final library = await _testLibrary();
+      final downloads = _TestVideoDownloads(client: client, library: library);
+      final favoritesDatabase = FakeLocalFavoritesDatabase();
+      final session = _FakePlaybackSession();
+      await tester.pumpWidget(
+        _app(
+          client,
+          library,
+          downloads,
+          _testVideoDetailsScreen(video: video, sessionFactory: () => session),
+          localFavoritesDatabase: favoritesDatabase,
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final s = await S.delegate.load(const Locale('en'));
+      expect(find.byTooltip(s.addLocalFavorite), findsOneWidget);
+      expect(find.byTooltip(s.videoFavorites), findsOneWidget);
+      await tester.tap(find.byTooltip(s.addLocalFavorite));
+      await tester.pumpAndSettle();
+
+      expect(
+        await favoritesDatabase.contains(
+          LocalFavoriteType.video,
+          video.localFavoriteId,
+        ),
+        isTrue,
+      );
+      final saved = (await favoritesDatabase.list(
+        LocalFavoriteType.video,
+      )).single;
+      expect(saved.details['title'], video.title);
+      expect(saved.details['storageKey'], video.storageKey);
+      expect(client.videoFavoriteChanges, isEmpty);
+    },
+  );
+
+  _testPlayerWidget(
+    'video details find another source, switch back, and keep the return stack',
+    (tester) async {
+      tester.view.physicalSize = const Size(320, 640);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      const missavVideo = VideoItem(
+        id: 'abc123-missav',
+        title: 'ABC123 MissAV title',
+        pageUrl: 'https://missav.ai/cn/abc123-missav',
+      );
+      const jableVideo = VideoItem(
+        id: 'jable-123',
+        sourceKey: 'jable',
+        title: 'ABC-123 Jable title',
+        pageUrl: 'https://jable.tv/videos/jable-123',
+      );
+      final targetDownload = VideoDownloadTask(
+        id: jableVideo.storageKey,
+        video: jableVideo,
+        quality: '720p',
+        isHls: true,
+        status: VideoDownloadStatus.queued,
+      );
+      final client =
+          _TestMissavClient(
+              VideoDetails(video: missavVideo, streams: _details().streams),
+            )
+            ..detailsForVideo = (video) =>
+                VideoDetails(video: video, streams: _details().streams);
+      final jableClient = _TestPlaybackJableClient()
+        ..searchPage = const VideoCatalogPage(
+          title: 'Search results',
+          url: 'https://jable.tv/search/abc-123',
+          videos: [jableVideo],
+        );
+      final library = await _testLibrary();
+      final favoritesDatabase = FakeLocalFavoritesDatabase();
+      final downloads = _TestVideoDownloads(
+        client: client,
+        library: library,
+        task: targetDownload,
+      );
+      await tester.pumpWidget(
+        _app(
+          client,
+          library,
+          downloads,
+          _videoDetailsLauncher(
+            video: missavVideo,
+            sessionFactory: () => _FakePlaybackSession(),
+          ),
+          jableClient: jableClient,
+          localFavoritesDatabase: favoritesDatabase,
+        ),
+      );
+      await tester.tap(find.text('Open video'));
+      await tester.pumpAndSettle();
+
+      final s = await S.delegate.load(const Locale('en'));
+      final sourceMenu = find.byTooltip(s.switchVideoSource);
+      expect(sourceMenu.hitTestable(), findsOneWidget);
+      await tester.tap(find.byTooltip(s.addLocalFavorite));
+      await tester.pumpAndSettle();
+      expect(
+        await favoritesDatabase.contains(
+          LocalFavoriteType.video,
+          missavVideo.localFavoriteId,
+        ),
+        isTrue,
+      );
+      await _selectVideoSource(tester, s, 'jable');
+
+      final jableScreen = tester.widget<VideoDetailsScreen>(
+        find.byType(VideoDetailsScreen),
+      );
+      expect(jableScreen.video.storageKey, jableVideo.storageKey);
+      expect(jableScreen.alternateVideo?.storageKey, missavVideo.storageKey);
+      expect(jableScreen.downloadedTask, same(targetDownload));
+      expect(jableClient.searchQueries, ['ABC123']);
+      expect(jableClient.searchLanguageTag, 'en');
+      expect(find.byTooltip(s.removeLocalFavorite), findsOneWidget);
+      expect(
+        ProviderScope.containerOf(
+          tester.element(find.byType(VideoDetailsScreen)),
+        ).read(videoSelectedSourceProvider),
+        'missav',
+      );
+
+      await tester.tap(find.byTooltip(s.removeLocalFavorite));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip(s.addLocalFavorite));
+      await tester.pumpAndSettle();
+      final saved = (await favoritesDatabase.list(
+        LocalFavoriteType.video,
+      )).single;
+      final alternateDetails =
+          saved.details['alternateVideo'] as Map<String, Object?>;
+      expect(saved.id, missavVideo.localFavoriteId);
+      expect(alternateDetails['sourceKey'], 'missav');
+      expect(alternateDetails['pageUrl'], missavVideo.pageUrl);
+
+      client.setLocale('ja');
+      await _selectVideoSource(tester, s, 'missav');
+      final missavScreen = tester.widget<VideoDetailsScreen>(
+        find.byType(VideoDetailsScreen),
+      );
+      expect(client.detailsLanguageTag, 'en');
+      expect(missavScreen.video.storageKey, missavVideo.storageKey);
+      expect(missavScreen.alternateVideo?.storageKey, jableVideo.storageKey);
+      expect(jableClient.searchQueries, ['ABC123']);
+      expect(find.byTooltip(s.removeLocalFavorite), findsOneWidget);
+      await tester.tap(find.byTooltip(s.removeLocalFavorite));
+      await tester.pumpAndSettle();
+      expect(
+        await favoritesDatabase.contains(
+          LocalFavoriteType.video,
+          missavVideo.localFavoriteId,
+        ),
+        isFalse,
+      );
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.text('Open video'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  _testPlayerWidget(
+    'a saved alternate opens without a search when the original details fail',
+    (tester) async {
+      const alternate = VideoItem(
+        sourceKey: 'jable',
+        id: 'dvd-1',
+        title: 'DVD-1 Alternate',
+        pageUrl: 'https://jable.tv/videos/dvd-1/',
+      );
+      final client = _TestMissavClient(
+        _details(),
+        initializeError: const MissavException('Unavailable'),
+      );
+      final library = await _testLibrary();
+      final jable = _TestPlaybackJableClient();
+      await tester.pumpWidget(
+        _app(
+          client,
+          library,
+          _TestVideoDownloads(client: client, library: library),
+          _videoDetailsLauncher(
+            sessionFactory: () => _FakePlaybackSession(),
+            alternateVideo: alternate,
+          ),
+          jableClient: jable,
+        ),
+      );
+      await tester.tap(find.text('Open video'));
+      await tester.pumpAndSettle();
+      final s = await S.delegate.load(const Locale('en'));
+      expect(find.text(s.videoLoadFailed), findsOneWidget);
+      await _selectVideoSource(tester, s, 'jable');
+      expect(jable.searchQueries, isEmpty);
+      expect(jable.requestedVideo, same(alternate));
+      expect(find.text(s.videoLoadFailed), findsNothing);
+    },
+  );
+
+  for (final verified in [true, false]) {
+    _testPlayerWidget(
+      'video source verification retries only after approval ($verified)',
+      (tester) async {
+        const url = 'https://jable.tv/search/DVD-1/';
+        const target = VideoItem(
+          sourceKey: 'jable',
+          id: 'dvd-1',
+          title: 'DVD-1 Jable',
+          pageUrl: 'https://jable.tv/videos/dvd-1/',
+        );
+        final client = _TestMissavClient(_details());
+        final library = await _testLibrary();
+        final jable = _TestPlaybackJableClient()
+          ..searchError = const JableVerificationRequiredException(
+            sourceUrl: url,
+          )
+          ..searchPage = const VideoCatalogPage(
+            title: 'Search',
+            url: url,
+            videos: [target],
+          );
+        final urls = <String>[];
+        await tester.pumpWidget(
+          _app(
+            client,
+            library,
+            _TestVideoDownloads(client: client, library: library),
+            _videoDetailsLauncher(sessionFactory: () => _FakePlaybackSession()),
+            jableClient: jable,
+            jableVerificationResult: verified,
+            jableVerificationUrls: urls,
+          ),
+        );
+        await tester.tap(find.text('Open video'));
+        await tester.pumpAndSettle();
+        final s = await S.delegate.load(const Locale('en'));
+        await _selectVideoSource(tester, s, 'jable');
+        expect(urls, [url]);
+        expect(jable.searchQueries, ['DVD-1', if (verified) 'DVD-1']);
+        final screen = tester.widget<VideoDetailsScreen>(
+          find.byType(VideoDetailsScreen),
+        );
+        expect(screen.video.sourceKey, verified ? 'jable' : 'missav');
+        expect(find.text(s.workSourceNotFound('Jable')), findsNothing);
+        expect(find.text(s.workSourceLoadFailed('Jable')), findsNothing);
+      },
+    );
+  }
+
+  for (final throws in [false, true]) {
+    _testPlayerWidget(
+      'video source lookup failure keeps the current detail (throws=$throws)',
+      (tester) async {
+        const video = VideoItem(
+          id: 'abc-123-missav',
+          title: 'ABC-123 MissAV title',
+          pageUrl: 'https://missav.ai/cn/abc-123-missav',
+        );
+        final client =
+            _TestMissavClient(
+                VideoDetails(video: video, streams: _details().streams),
+              )
+              ..detailsForVideo = (video) =>
+                  VideoDetails(video: video, streams: _details().streams);
+        final jableClient = _TestPlaybackJableClient();
+        if (throws) {
+          jableClient.searchError = StateError('lookup failed');
+        }
+        final library = await _testLibrary();
+        final downloads = _TestVideoDownloads(client: client, library: library);
+        await tester.pumpWidget(
+          _app(
+            client,
+            library,
+            downloads,
+            _videoDetailsLauncher(
+              video: video,
+              sessionFactory: () => _FakePlaybackSession(),
+            ),
+            jableClient: jableClient,
+          ),
+        );
+        await tester.tap(find.text('Open video'));
+        await tester.pumpAndSettle();
+
+        final s = await S.delegate.load(const Locale('en'));
+        await _selectVideoSource(tester, s, 'jable');
+        expect(
+          tester
+              .widget<VideoDetailsScreen>(find.byType(VideoDetailsScreen))
+              .video,
+          same(video),
+        );
+        expect(
+          find.text(
+            throws
+                ? s.workSourceLoadFailed('Jable')
+                : s.workSourceNotFound('Jable'),
+          ),
+          findsOneWidget,
+        );
+        expect(
+          ProviderScope.containerOf(
+            tester.element(find.byType(VideoDetailsScreen)),
+          ).read(videoSelectedSourceProvider),
+          'missav',
+        );
+      },
+    );
+  }
 
   _testPlayerWidget(
     'iOS offers external subtitles without unsupported shaders',
@@ -1495,7 +1823,80 @@ void main() {
       ),
       findsOneWidget,
     );
+    final l10n = await S.delegate.load(const Locale('en'));
+    expect(
+      find.descendant(
+        of: find.byType(AppBar),
+        matching: find.byTooltip(l10n.addLocalFavorite),
+      ),
+      findsOneWidget,
+    );
+    expect(find.text(l10n.videoOpenSource), findsOneWidget);
+    final star = find.ancestor(
+      of: find.byTooltip(l10n.addLocalFavorite),
+      matching: find.byType(IconButton),
+    );
+    expect(tester.widget<IconButton>(star).onPressed, isNull);
+    client.detailsCompleter = null;
+    await tester.tap(find.text(l10n.retry));
+    await tester.pumpAndSettle();
+    expect(tester.widget<IconButton>(star).onPressed, isNotNull);
+    expect(find.byTooltip(l10n.switchVideoSource), findsOneWidget);
   });
+
+  _testPlayerWidget(
+    'local star stays in place while the title and source link load',
+    (tester) async {
+      final details = _details();
+      final client = _TestMissavClient(details)
+        ..detailsCompleter = Completer<VideoDetails>();
+      final library = await _testLibrary();
+      final downloads = _TestVideoDownloads(client: client, library: library);
+      await tester.pumpWidget(
+        _app(
+          client,
+          library,
+          downloads,
+          _testVideoDetailsScreen(
+            video: _video(),
+            sessionFactory: () => _FakePlaybackSession(),
+          ),
+        ),
+      );
+      for (var frame = 0; frame < 30 && client.detailsCalls == 0; frame++) {
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+
+      final l10n = await S.delegate.load(const Locale('en'));
+      final appBar = find.byType(AppBar);
+      final star = find.descendant(
+        of: appBar,
+        matching: find.byTooltip(l10n.addLocalFavorite),
+      );
+      final position = tester.getCenter(star);
+      expect(find.byTooltip(l10n.videoOpenSource), findsNothing);
+
+      client.detailsCompleter!.complete(details);
+      await tester.pumpAndSettle();
+      expect(tester.getCenter(star), position);
+      final header = find.byType(WorkTitleHeader);
+      final sourceAction = find.descendant(
+        of: header,
+        matching: find.byTooltip(l10n.videoOpenSource),
+      );
+      expect(sourceAction, findsOneWidget);
+      expect(
+        find.descendant(
+          of: appBar,
+          matching: find.byTooltip(l10n.videoOpenSource),
+        ),
+        findsNothing,
+      );
+      await tester.ensureVisible(sourceAction);
+      await tester.pumpAndSettle();
+      expect(sourceAction.hitTestable(), findsOneWidget);
+    },
+  );
 
   for (final size in [const Size(320, 640), const Size(1200, 800)]) {
     _testPlayerWidget('video detail title and actions stay ordered at $size', (
@@ -1537,7 +1938,7 @@ void main() {
           l10n.download,
           l10n.videoAddToPlaylist,
           l10n.videoFavorites,
-          l10n.videoOpenSource,
+          l10n.addLocalFavorite,
         ])
           find.descendant(of: appBar, matching: find.byTooltip(label)),
       ];
@@ -1557,6 +1958,22 @@ void main() {
           closeTo(40, 0.1),
         );
       }
+      final header = find.byType(WorkTitleHeader);
+      final sourceAction = find.descendant(
+        of: header,
+        matching: find.byTooltip(l10n.videoOpenSource),
+      );
+      expect(sourceAction, findsOneWidget);
+      expect(
+        find.descendant(
+          of: appBar,
+          matching: find.byTooltip(l10n.videoOpenSource),
+        ),
+        findsNothing,
+      );
+      await tester.ensureVisible(sourceAction);
+      await tester.pumpAndSettle();
+      expect(sourceAction.hitTestable(), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
   }
@@ -2737,6 +3154,163 @@ void main() {
       expect(find.byType(VideoPlaybackPanel), findsNothing);
       await session.disposed.future;
       expect(session.disposeCount, 1);
+    },
+  );
+
+  _testPlayerWidget('unplayed video seeks do not create history', (
+    tester,
+  ) async {
+    final library = await _testLibrary();
+    final session = _FakePlaybackSession();
+    await _pumpStandalonePlayer(tester, session, configuredLibrary: library);
+    final slider = tester.widget<Slider>(
+      find.byKey(const ValueKey('video-position-slider')),
+    );
+    slider.onChanged!(42000);
+    slider.onChangeEnd!(42000);
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpAndSettle();
+
+    expect(library.historyEntries, isEmpty);
+  });
+
+  for (final recovers in [false, true]) {
+    _testPlayerWidget(
+      'initial buffering creates history only after playback starts (recovers=$recovers)',
+      (tester) async {
+        final library = await _testLibrary();
+        final session = _FakePlaybackSession();
+        await _pumpStandalonePlayer(
+          tester,
+          session,
+          configuredLibrary: library,
+        );
+        session.emitSnapshot(playing: true, buffering: true);
+        await tester.pump(const Duration(seconds: 5));
+        await tester.pump();
+        expect(library.historyEntries, isEmpty);
+
+        if (recovers) {
+          session.emitSnapshot(
+            position: const Duration(seconds: 12),
+            buffering: false,
+          );
+          session.emitError('Fixture playback failure');
+          await tester.pump(const Duration(seconds: 5));
+          await tester.pump();
+          expect(library.positionFor('dvd-1'), const Duration(seconds: 12));
+          expect(library.historyEntries, hasLength(1));
+        } else {
+          session.emitError('Fixture startup failure');
+          await tester.pump(const Duration(seconds: 5));
+          await tester.pump();
+          expect(library.historyEntries, isEmpty);
+        }
+
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pumpAndSettle();
+        if (recovers) {
+          expect(library.positionFor('dvd-1'), const Duration(seconds: 12));
+        } else {
+          expect(library.historyEntries, isEmpty);
+        }
+      },
+    );
+  }
+
+  _testPlayerWidget(
+    'paused seeks and lifecycle saves preserve the last playback time',
+    (tester) async {
+      final library = await _testLibrary();
+      final oldPlayedAt = DateTime.fromMillisecondsSinceEpoch(0);
+      await library.savePosition(
+        'dvd-1',
+        const Duration(seconds: 12),
+        playedAt: oldPlayedAt,
+      );
+      final session = _FakePlaybackSession();
+      await _pumpStandalonePlayer(
+        tester,
+        session,
+        configuredLibrary: library,
+        initialPosition: const Duration(seconds: 12),
+      );
+
+      Future<void> seekTo(double milliseconds) async {
+        final slider = tester.widget<Slider>(
+          find.byKey(const ValueKey('video-position-slider')),
+        );
+        slider.onChanged!(milliseconds);
+        slider.onChangeEnd!(milliseconds);
+        await tester.pump(const Duration(seconds: 5));
+        await tester.pump();
+      }
+
+      await seekTo(42000);
+      expect(library.positionFor('dvd-1'), const Duration(seconds: 42));
+      expect(library.historyEntries.single.updatedAt, oldPlayedAt);
+
+      final l10n = await S.delegate.load(const Locale('en'));
+      await tester.tap(find.byTooltip(l10n.videoPlay));
+      await tester.pump();
+      final beforePause = DateTime.now();
+      await tester.tap(find.byTooltip(l10n.pause));
+      await tester.pump();
+      final afterPause = DateTime.now();
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pump();
+      final pausedAt = library.historyEntries.single.updatedAt;
+      expect(pausedAt.isBefore(beforePause), isFalse);
+      expect(pausedAt.isAfter(afterPause), isFalse);
+      expect(pausedAt.isAfter(oldPlayedAt), isTrue);
+      expect(library.positionFor('dvd-1'), const Duration(seconds: 42));
+
+      await seekTo(65000);
+      expect(library.positionFor('dvd-1'), const Duration(seconds: 65));
+      expect(library.historyEntries.single.updatedAt, pausedAt);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      await tester.pump();
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pumpAndSettle();
+      expect(session.snapshot.value.playing, isFalse);
+      expect(library.historyEntries.single.updatedAt, pausedAt);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpAndSettle();
+      expect(library.positionFor('dvd-1'), const Duration(seconds: 65));
+      expect(library.historyEntries.single.updatedAt, pausedAt);
+    },
+  );
+
+  _testPlayerWidget(
+    'stationary buffering and UI refreshes preserve the last playback time',
+    (tester) async {
+      final library = await _testLibrary();
+      final session = _FakePlaybackSession();
+      await _pumpStandalonePlayer(tester, session, configuredLibrary: library);
+      session.emitSnapshot(
+        position: const Duration(seconds: 12),
+        playing: true,
+      );
+      session.emitSnapshot(buffering: true);
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pump();
+      final playedAt = library.historyEntries.single.updatedAt;
+
+      session.emitSnapshot(
+        duration: const Duration(minutes: 4),
+        bufferPosition: const Duration(seconds: 40),
+      );
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pump();
+      expect(library.historyEntries.single.details['durationMs'], 240000);
+      expect(library.historyEntries.single.updatedAt, playedAt);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpAndSettle();
+      expect(library.historyEntries.single.updatedAt, playedAt);
     },
   );
 
@@ -4558,6 +5132,41 @@ void main() {
     },
   );
 
+  _testPlayerWidget(
+    'confirmed paused seek replaces an unconfirmed resume position',
+    (tester) async {
+      final library = await _testLibrary(position: const Duration(seconds: 60));
+      final playedAt = library.historyEntries.single.updatedAt;
+      final session = _FakePlaybackSession()
+        ..nextLoadPosition = const Duration(milliseconds: 59900);
+      await _pumpStandalonePlayer(
+        tester,
+        session,
+        configuredLibrary: library,
+        initialPosition: const Duration(seconds: 60),
+      );
+      expect(
+        session.snapshot.value.position,
+        const Duration(milliseconds: 59900),
+      );
+      final slider = tester.widget<Slider>(
+        find.byKey(const ValueKey('video-position-slider')),
+      );
+      slider.onChanged!(10000);
+      slider.onChangeEnd!(10000);
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pump();
+
+      expect(session.snapshot.value.playing, isFalse);
+      expect(library.positionFor('dvd-1'), const Duration(seconds: 10));
+      expect(library.historyEntries.single.updatedAt, playedAt);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpAndSettle();
+      expect(library.positionFor('dvd-1'), const Duration(seconds: 10));
+      expect(library.historyEntries.single.updatedAt, playedAt);
+    },
+  );
+
   _testPlayerWidget('failed quality remains selectable for playback recovery', (
     tester,
   ) async {
@@ -5338,12 +5947,86 @@ void main() {
       await tester.pumpAndSettle();
       expect(session.loadStreamCount, 2);
       expect(library.hasHistory('A'), isFalse);
+      final failedPlayedAt = history.failedEntry!.updatedAt;
 
       session.emitSnapshot(position: const Duration(seconds: 9), playing: true);
       await tester.pump(const Duration(seconds: 5));
       await tester.pump();
       expect(library.positionFor('A'), position);
       expect(library.positionFor('B'), const Duration(seconds: 9));
+      expect(
+        history.entry(LocalHistoryType.video, 'A')?.updatedAt,
+        failedPlayedAt,
+      );
+    },
+  );
+
+  _testPlayerWidget(
+    'source switches keep playback times isolated from paused resume positions',
+    (tester) async {
+      final library = await _testLibrary();
+      final previousBTime = DateTime(2026, 1, 1, 20, 15);
+      await library.savePosition(
+        'B',
+        const Duration(seconds: 7),
+        playedAt: previousBTime,
+      );
+      final session = _FakePlaybackSession();
+      final platform = _TestVideoPlayerPlatform();
+      Future<void> load(String videoId) => tester.pumpWidget(
+        MaterialApp(
+          locale: const Locale('en'),
+          supportedLocales: S.supportedLocales,
+          localizationsDelegates: S.localizationsDelegates,
+          home: Scaffold(
+            body: VideoPlaybackPanel(
+              videoId: videoId,
+              library: library,
+              streams: _details().streams,
+              savePositionOnSourceChange: true,
+              sessionFactory: () => session,
+              platform: platform,
+            ),
+          ),
+        ),
+      );
+
+      await load('A');
+      await tester.pumpAndSettle();
+      session.emitSnapshot(
+        position: const Duration(seconds: 42),
+        playing: true,
+      );
+      await load('B');
+      await tester.pumpAndSettle();
+      final playedAtA = library.historyEntries
+          .singleWhere((entry) => entry.id == 'A')
+          .updatedAt;
+      final slider = tester.widget<Slider>(
+        find.byKey(const ValueKey('video-position-slider')),
+      );
+      slider.onChanged!(19000);
+      slider.onChangeEnd!(19000);
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pump();
+      await load('C');
+      await tester.pumpAndSettle();
+
+      expect(library.positionFor('A'), const Duration(seconds: 42));
+      expect(library.positionFor('B'), const Duration(seconds: 19));
+      expect(
+        library.historyEntries
+            .singleWhere((entry) => entry.id == 'B')
+            .updatedAt,
+        previousBTime,
+      );
+      expect(
+        library.historyEntries
+            .singleWhere((entry) => entry.id == 'A')
+            .updatedAt,
+        playedAtA,
+      );
+      expect(library.hasHistory('C'), isFalse);
     },
   );
 
@@ -8088,6 +8771,13 @@ void main() {
         final titleRect = tester.getRect(
           find.byWidget(informationTitles.single.widget),
         );
+        final titleRow = tester.getRect(
+          find.descendant(
+            of: detailsList,
+            matching: find.byType(WorkTitleHeader),
+          ),
+        );
+        expect(titleRect.center.dy, closeTo(titleRow.center.dy, .1));
         final sourceNote = find.descendant(
           of: detailsList,
           matching: find.text(
@@ -8097,7 +8787,7 @@ void main() {
         );
         expect(sourceNote, findsOneWidget);
         final sourceNoteRect = tester.getRect(sourceNote);
-        expect(sourceNoteRect.top, closeTo(titleRect.bottom + 8, .1));
+        expect(sourceNoteRect.top, closeTo(titleRow.bottom + 8, .1));
         expect(sourceNoteRect.left, closeTo(listRect.left + 16, .1));
         expect(
           find.descendant(
@@ -8476,6 +9166,7 @@ void main() {
     expect(session.localPath, task.localPath);
     expect(session.loadStreamCount, 0);
     final l10n = await S.delegate.load(const Locale('en'));
+    expect(find.byTooltip(l10n.switchVideoSource), findsOneWidget);
     for (final title in [
       l10n.videoDetailCreators,
       l10n.videoDetailActors,
@@ -8560,6 +9251,24 @@ void main() {
     final zh = await S.delegate.load(const Locale('zh'));
     await tester.pumpWidget(app(const Locale('en')));
     await tester.pumpAndSettle();
+    final appBar = find.byType(AppBar);
+    final titleHeader = find.byType(WorkTitleHeader);
+    expect(
+      find.descendant(
+        of: appBar,
+        matching: find.byTooltip(en.addLocalFavorite),
+      ),
+      findsOneWidget,
+    );
+    expect(find.byTooltip(en.videoFavorites), findsNothing);
+    expect(find.byTooltip(en.switchVideoSource), findsNothing);
+    expect(
+      find.descendant(
+        of: titleHeader,
+        matching: find.byTooltip(en.videoOpenSource),
+      ),
+      findsOneWidget,
+    );
     expect(
       find.text('${en.releaseDateInfo}: 2025-01-02', findRichText: true),
       findsOneWidget,
@@ -9149,6 +9858,8 @@ void main() {
 
 Widget _videoDetailsLauncher({
   required VideoPlaybackSessionFactory sessionFactory,
+  VideoItem? video,
+  VideoItem? alternateVideo,
 }) => Builder(
   builder: (context) => Scaffold(
     body: TextButton(
@@ -9156,7 +9867,8 @@ Widget _videoDetailsLauncher({
         pushWorkDetailRoute(
           context,
           builder: (_) => _testVideoDetailsScreen(
-            video: _video(),
+            video: video ?? _video(),
+            alternateVideo: alternateVideo,
             sessionFactory: sessionFactory,
           ),
         ),
@@ -9170,6 +9882,7 @@ VideoDetailsScreen _testVideoDetailsScreen({
   Key? key,
   required VideoItem video,
   VideoDownloadTask? downloadedTask,
+  VideoItem? alternateVideo,
   VideoPlaybackSessionFactory? sessionFactory,
   VideoPlayerPlatform? platform,
   bool autoPlayVideo = false,
@@ -9177,6 +9890,7 @@ VideoDetailsScreen _testVideoDetailsScreen({
   key: key,
   video: video,
   downloadedTask: downloadedTask,
+  alternateVideo: alternateVideo,
   sessionFactory: sessionFactory,
   platformFactory: () => platform ?? _TestVideoPlayerPlatform(),
   autoPlayVideo: autoPlayVideo,
@@ -9367,6 +10081,22 @@ Future<void> _doubleTap(WidgetTester tester, Finder target) async {
   await tester.tapAt(position);
 }
 
+Future<void> _selectVideoSource(
+  WidgetTester tester,
+  S s,
+  String sourceKey,
+) async {
+  await tester.tap(find.byTooltip(s.switchVideoSource));
+  await tester.pumpAndSettle();
+  await tester.tap(
+    find.byWidgetPredicate(
+      (widget) =>
+          widget is CheckedPopupMenuItem<String> && widget.value == sourceKey,
+    ),
+  );
+  await tester.pumpAndSettle();
+}
+
 Future<void> _tapGestureSurface(WidgetTester tester, Finder surface) async {
   final rect = tester.getRect(surface);
   await tester.tapAt(Offset(rect.center.dx, rect.top + rect.height * .2));
@@ -9395,6 +10125,7 @@ Widget _app(
   List<String>? missavAccountVerificationUrls,
   bool completeMissavWebLogin = false,
   AppNavigationController? appNavigationController,
+  FakeLocalFavoritesDatabase? localFavoritesDatabase,
 }) => ProviderScope(
   overrides: [
     if (appNavigationController != null)
@@ -9433,6 +10164,9 @@ Widget _app(
       }),
     videoLibraryProvider.overrideWith((ref) => library),
     videoDownloadsProvider.overrideWith((ref) => downloads),
+    localFavoritesDatabaseProvider.overrideWithValue(
+      localFavoritesDatabase ?? FakeLocalFavoritesDatabase(),
+    ),
     currentTrackProvider.overrideWith((ref) => Stream.value(audioTrack)),
     if (audioTrack != null) ...[
       isTrackLoadingProvider.overrideWith((ref) => Stream.value(false)),
@@ -9475,11 +10209,13 @@ Widget _app(
 
 class _FailOnceVideoHistoryDatabase extends FakeLocalHistoryDatabase {
   bool _failed = false;
+  LocalHistoryEntry? failedEntry;
 
   @override
   Future<void> save(LocalHistoryType type, LocalHistoryEntry entry) async {
     if (!_failed) {
       _failed = true;
+      failedEntry = entry;
       throw StateError('history write failed');
     }
     await super.save(type, entry);
@@ -9534,9 +10270,35 @@ VideoDetails _details({
 class _TestPlaybackJableClient extends JableClient {
   int detailsCalls = 0;
   VideoItem? requestedVideo;
+  VideoCatalogPage? searchPage;
+  Object? searchError;
+  final List<String> searchQueries = [];
+  String? _languageTag;
+  String? searchLanguageTag;
+
+  @override
+  bool setLocale(String languageTag) {
+    _languageTag = languageTag;
+    return super.setLocale(languageTag);
+  }
 
   @override
   Future<void> initialize() async {}
+
+  @override
+  Future<VideoCatalogPage> search(String query) async {
+    searchLanguageTag = _languageTag;
+    searchQueries.add(query);
+    if (searchError case final error?) {
+      searchError = null;
+      throw error;
+    }
+    return searchPage ??
+        VideoCatalogPage(
+          title: 'Search results',
+          url: 'https://jable.tv/search/$query',
+        );
+  }
 
   @override
   Future<VideoDetails> details(
@@ -9580,6 +10342,15 @@ class _TestMissavClient extends MissavClient {
   Completer<VideoDetails>? detailsCompleter;
   Completer<VideoDetails>? supplementCompleter;
   VideoDetails Function(VideoItem video)? detailsForVideo;
+  String? _languageTag;
+  String? detailsLanguageTag;
+
+  @override
+  bool setLocale(String languageTag) {
+    _languageTag = languageTag;
+    return super.setLocale(languageTag);
+  }
+
   int initializeCalls = 0;
   int detailsCalls = 0;
   int supplementCalls = 0;
@@ -9687,6 +10458,7 @@ class _TestMissavClient extends MissavClient {
     CancelToken? cancelToken,
   }) async {
     detailsCalls++;
+    detailsLanguageTag = _languageTag;
     lastDetailsToken = cancelToken;
     if (readyDetails case final preview?) await onReady?.call(preview);
     final completer = detailsCompleter;
@@ -9808,6 +10580,7 @@ class _FakePlaybackSession implements VideoPlaybackSession {
   Completer<void>? nextLoadCompleter;
   Completer<void>? nextRateCompleter;
   Object? nextLoadError;
+  Duration? nextLoadPosition;
   bool resetPositionOnError = false;
   String? selectedAudioTrack;
   String? selectedSubtitleTrack;
@@ -9878,8 +10651,10 @@ class _FakePlaybackSession implements VideoPlaybackSession {
       }
       throw error;
     }
+    final loadedPosition = nextLoadPosition ?? position;
+    nextLoadPosition = null;
     _snapshot.value = _snapshot.value.copyWith(
-      position: position,
+      position: loadedPosition,
       duration: const Duration(minutes: 3),
       clearError: true,
     );

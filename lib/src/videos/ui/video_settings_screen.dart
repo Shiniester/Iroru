@@ -9,6 +9,7 @@ import '../../providers/unified_search_history_provider.dart';
 import '../../providers/works_provider.dart' show LayoutType;
 import '../../utils/snackbar_util.dart';
 import '../../utils/string_utils.dart';
+import '../../widgets/app_navigation_scope.dart';
 import '../../widgets/radio_option_group.dart';
 import '../../widgets/settings_option_dialog.dart';
 import '../../widgets/settings_section.dart';
@@ -21,8 +22,8 @@ import '../video_search_history.dart';
 import 'jable_account_screen.dart';
 import 'missav_mirror_settings_screen.dart';
 import 'video_account_screen.dart';
-import 'video_downloads_screen.dart';
 import 'video_playback_settings_screen.dart';
+import 'video_screen.dart';
 
 class VideoSettingsScreen extends ConsumerStatefulWidget {
   const VideoSettingsScreen({super.key});
@@ -41,6 +42,15 @@ class _VideoSettingsScreenState extends ConsumerState<VideoSettingsScreen> {
     super.initState();
     unawaited(_loadDownloadSize());
     ref.read(videoClientProvider).restoreMirrorSelection().ignore();
+  }
+
+  void _openDownloads() {
+    final navigation = AppNavigationScope.of(context);
+    ref.read(videoHomePageProvider.notifier).state = VideoHomePage.downloads;
+    navigation.selectTab(appVideoTabIndex);
+    navigation
+        .tabNavigator(appVideoTabIndex)
+        ?.popUntil((route) => route.isFirst && !route.willHandlePopInternally);
   }
 
   Future<void> _loadDownloadSize() async {
@@ -263,11 +273,7 @@ class _VideoSettingsScreenState extends ConsumerState<VideoSettingsScreen> {
                   icon: Icons.download_outlined,
                   title: s.videoDownloads,
                   subtitle: _downloadsSubtitle(s, downloads),
-                  onTap: () => Navigator.of(context).push(
-                    MaterialPageRoute<void>(
-                      builder: (_) => const VideoDownloadsScreen(),
-                    ),
-                  ),
+                  onTap: _openDownloads,
                 ),
               ),
             ],

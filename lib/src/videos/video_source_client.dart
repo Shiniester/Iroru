@@ -34,6 +34,32 @@ abstract interface class VideoSourceClient {
   });
 }
 
+extension VideoSourceLookup on VideoSourceClient {
+  Future<VideoItem?> findVideoByCatalogNumber(
+    VideoItem video, {
+    bool Function()? isCurrent,
+  }) async {
+    final number = video.catalogNumber;
+    if (number == null) return null;
+    final key = video.localFavoriteId;
+    await initialize();
+    if (isCurrent?.call() == false) return null;
+    var page = await search(number);
+    final visited = {page.url};
+    while (isCurrent?.call() != false) {
+      for (final item in page.videos) {
+        if (item.sourceKey == sourceKey && item.localFavoriteId == key) {
+          return item;
+        }
+      }
+      final next = page.nextUrl;
+      if (next == null || !visited.add(next)) break;
+      page = await browse(next);
+    }
+    return null;
+  }
+}
+
 Future<List<VideoItem>> intersectVideoCatalogs({
   required Iterable<String> urls,
   required Future<VideoCatalogPage> Function(String) browse,

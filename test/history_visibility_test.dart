@@ -276,6 +276,7 @@ void main() {
           901,
         );
         expect(persisted?.lastTrack?.id, 'latest-track');
+        expect(persisted?.lastPlayedTime.toUtc(), now);
         expect(persisted?.lastPositionMs, 9000);
         expect(persisted?.playlistIndex, 3);
         expect(persisted?.playlistTotal, 10);
@@ -344,6 +345,7 @@ void main() {
         historyService.setSessionForTest(
           workId: 901,
           work: const Work(id: 901, title: 'History fixture'),
+          lastPlayedTime: now,
         );
 
         await tester.pumpWidget(

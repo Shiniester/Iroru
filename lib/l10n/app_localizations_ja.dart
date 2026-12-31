@@ -4175,6 +4175,25 @@ class SJa extends S {
   String get librarySources => 'ソース';
 
   @override
+  String get switchWorkSource => '音声ソースを切り替え';
+
+  @override
+  String get switchVideoSource => '動画ソースを切り替え';
+
+  @override
+  String get switchComicSource => '漫画ソースを切り替え';
+
+  @override
+  String workSourceNotFound(String source) {
+    return '$source でこの作品が見つかりませんでした。';
+  }
+
+  @override
+  String workSourceLoadFailed(String source) {
+    return '$source からこの作品を読み込めませんでした。もう一度お試しください。';
+  }
+
+  @override
   String get libraryAccount => 'アカウント';
 
   @override
@@ -4200,6 +4219,30 @@ class SJa extends S {
 
   @override
   String get noLocalHistory => 'ローカル履歴はありません';
+
+  @override
+  String get localFavorites => '端末のお気に入り';
+
+  @override
+  String get addLocalFavorite => '端末のお気に入りに追加';
+
+  @override
+  String get removeLocalFavorite => '端末のお気に入りから削除';
+
+  @override
+  String get addSourceFavorite => 'サイトのお気に入りに追加';
+
+  @override
+  String get removeSourceFavorite => 'サイトのお気に入りから削除';
+
+  @override
+  String get noLocalFavorites => '端末のお気に入りはまだありません。星マークを選ぶと追加できます。';
+
+  @override
+  String get localFavoritesLoadFailed => '端末のお気に入りを読み込めませんでした。もう一度お試しください。';
+
+  @override
+  String get localFavoriteSaveFailed => '端末のお気に入りを更新できませんでした。もう一度お試しください。';
 
   @override
   String get libraryFavorites => 'お気に入り';

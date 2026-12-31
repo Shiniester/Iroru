@@ -188,6 +188,18 @@ class Work extends Equatable {
     return formatRJCode(id);
   }
 
+  // JP-ASMR page IDs are unrelated to the release code shared by the catalogs.
+  String? get releaseCode {
+    final code = displayId.toUpperCase();
+    return RegExp(r'^(?:RJ|BJ|VJ|UND|UN)\d+$').hasMatch(code) ? code : null;
+  }
+
+  String get localFavoriteId {
+    final code = releaseCode;
+    if (code == null) return '$id';
+    return code.replaceFirst(RegExp(r'^RJ0*(?=\d)'), '');
+  }
+
   /// 创建 Work 的副本，可选择性地覆盖某些字段
   Work copyWith({
     int? id,

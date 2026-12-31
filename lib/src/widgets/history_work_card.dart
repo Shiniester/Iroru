@@ -107,6 +107,7 @@ class HistoryWorkCard extends ConsumerWidget {
               ),
             )
           : null,
+      historyTime: record.lastPlayedTime,
       progressTitle: track?.title ?? l10n.notPlayedYet,
       progressText: track == null
           ? null

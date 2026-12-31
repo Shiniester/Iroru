@@ -11,6 +11,7 @@ class MyTabsDisplaySettings {
     'playlists',
     'downloads',
     'subtitleLibrary',
+    'localFavorites',
   ];
 
   final bool showOnlineMarks;
@@ -57,13 +58,17 @@ class MyTabsDisplaySettingsNotifier
     try {
       final prefs = await SharedPreferences.getInstance();
       if (!mounted || _changedLocally) return;
+      final order =
+          prefs.getStringList(_pageOrderKey) ??
+          MyTabsDisplaySettings.defaultPageOrder;
       state = MyTabsDisplaySettings(
         showOnlineMarks: prefs.getBool(_onlineMarksKey) ?? true,
         showPlaylists: prefs.getBool(_playlistsKey) ?? true,
         showSubtitleLibrary: prefs.getBool(_subtitleLibraryKey) ?? true,
-        pageOrder:
-            prefs.getStringList(_pageOrderKey) ??
-            MyTabsDisplaySettings.defaultPageOrder,
+        pageOrder: [
+          ...order,
+          if (!order.contains('localFavorites')) 'localFavorites',
+        ],
       );
     } catch (e) {
       // 加载失败，使用默认值

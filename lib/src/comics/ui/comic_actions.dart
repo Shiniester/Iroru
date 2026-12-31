@@ -5,19 +5,57 @@ import '../../../l10n/app_localizations.dart';
 import '../../utils/snackbar_util.dart';
 import '../comic_models.dart';
 import '../comic_providers.dart';
+import '../comic_source.dart';
 
-Future<void> saveComicFavorite(WidgetRef ref, Comic comic) async {
+Future<Comic?> findComicSourceFavorite(ComicSource source, Comic comic) async {
+  String? cursor;
+  do {
+    final page = await source.favorites(cursor: cursor);
+    final favorite = page.items
+        .where((item) => item.id == comic.id)
+        .firstOrNull;
+    if (favorite != null) return favorite;
+    cursor = page.next;
+  } while (cursor != null);
+  return null;
+}
+
+Future<void> setComicSourceFavorite(
+  WidgetRef ref,
+  Comic comic,
+  bool value,
+) async {
   final source = ref
       .read(comicSourcesProvider)
       .firstWhere((s) => s.key == comic.source);
-  final library = ref.read(comicLibraryProvider);
-  if (source.hasRemoteFavorites && source.isLoggedIn) {
-    await source.setFavorite(comic, true);
-    if (ref.context.mounted) {
-      ref.read(comicRemoteFavoritesRevisionProvider.notifier).state++;
-    }
+  if (!source.isLoggedIn) {
+    throw ComicSourceException(
+      S.of(ref.context).comicLoginRequired,
+      loginRequired: true,
+    );
   }
-  await library.favorite(comic, true);
+  // Keep successful changes visible after navigation, but do not apply an old
+  // account's response to a session that changed while the request was pending.
+  final container = ProviderScope.containerOf(ref.context, listen: false);
+  final settingsRevision = container.read(comicSettingsRevisionProvider);
+  final revision = ref.read(comicRemoteFavoritesRevisionProvider.notifier);
+  await source.setFavorite(comic, value);
+  if (container.read(comicSettingsRevisionProvider) == settingsRevision) {
+    container.read(comicSourceFavoriteStateProvider(comic.key).notifier).state =
+        value;
+  }
+  revision.state++;
+}
+
+Future<void> setComicLocalFavorite(
+  WidgetRef ref,
+  Comic comic,
+  bool value, {
+  Iterable<Comic> sources = const [],
+}) {
+  return ref
+      .read(comicLibraryProvider)
+      .favorite(comic.withoutSourceFavorite(), value, sources: sources);
 }
 
 Future<void> downloadComicChapters(

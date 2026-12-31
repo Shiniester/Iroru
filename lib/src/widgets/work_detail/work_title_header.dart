@@ -13,6 +13,7 @@ class WorkTitleHeader extends StatelessWidget {
     this.onTranslate,
     this.onCopy,
     this.style,
+    this.trailing,
   });
 
   final String title;
@@ -23,6 +24,7 @@ class WorkTitleHeader extends StatelessWidget {
   final VoidCallback? onTranslate;
   final ValueChanged<String>? onCopy;
   final TextStyle? style;
+  final Widget? trailing;
 
   String get displayTitle =>
       showTranslation && translatedTitle != null ? translatedTitle! : title;
@@ -35,7 +37,7 @@ class WorkTitleHeader extends StatelessWidget {
               fontSize: 16,
             );
 
-    return GestureDetector(
+    final header = GestureDetector(
       onLongPress: onCopy == null ? null : () => onCopy!(displayTitle),
       child: Text.rich(
         TextSpan(
@@ -56,6 +58,13 @@ class WorkTitleHeader extends StatelessWidget {
         textAlign: TextAlign.start,
         softWrap: true,
       ),
+    );
+    if (trailing == null) return header;
+    return Row(
+      children: [
+        Expanded(child: header),
+        trailing!,
+      ],
     );
   }
 }

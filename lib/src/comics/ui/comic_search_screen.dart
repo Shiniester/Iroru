@@ -516,6 +516,12 @@ class _ComicSearchScreenState extends ConsumerState<ComicSearchScreen> {
         final source = ref
             .read(comicSourcesProvider)
             .firstWhere((source) => source.key == _source);
+        if (!source.isLoggedIn) {
+          throw ComicSourceException(
+            S.of(context).comicLoginRequired,
+            loginRequired: true,
+          );
+        }
         return ComicPageBuffer([
           ComicPageSource(source.key, (cursor) async {
             final result = await source.favorites(cursor: cursor);
@@ -930,6 +936,22 @@ class _ComicSearchScreenState extends ConsumerState<ComicSearchScreen> {
 
   @override
   Widget build(BuildContext context) {
+    if (widget.libraryTab == 1) {
+      if (widget.onlineFavorites) {
+        ref.listen(comicRemoteFavoritesRevisionProvider, (_, __) {
+          if (_submitted) _loadPage(_page, reset: true);
+        });
+        ref.listen(comicSettingsRevisionProvider, (_, __) {
+          if (!_submitted) return;
+          _pageItems = [];
+          _loadPage(1, reset: true);
+        });
+      } else {
+        ref.listen(comicLibraryProvider, (_, __) {
+          if (_submitted) _loadPage(_page, reset: true);
+        });
+      }
+    }
     ref.listen(unifiedSearchHistoryProvider, (_, __) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) _refreshSearchSuggestions();

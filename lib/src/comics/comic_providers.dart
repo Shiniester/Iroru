@@ -46,6 +46,12 @@ final comicDownloadsProvider = ChangeNotifierProvider<ComicDownloads>((ref) {
   );
 });
 final comicRemoteFavoritesRevisionProvider = StateProvider<int>((ref) => 0);
+final comicSourceFavoriteStateProvider = StateProvider.family<bool?, String>(
+  (ref, key) {
+    ref.watch(comicSettingsRevisionProvider);
+    return null;
+  },
+);
 final comicSettingsRevisionProvider = StateProvider<int>((ref) => 0);
 final comicReaderActiveProvider = StateProvider<bool>((ref) => false);
 final comicReadingModeProvider = StateProvider<ComicReadingMode>((ref) {

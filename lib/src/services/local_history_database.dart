@@ -4,20 +4,20 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:sqflite/sqflite.dart';
 
+import '../models/local_media_item.dart';
+
 enum LocalHistoryType { audio, comic, video }
 
-class LocalHistoryEntry {
+class LocalHistoryEntry extends LocalMediaItem {
   const LocalHistoryEntry({
-    required this.id,
+    required super.id,
     required this.position,
     required this.updatedAt,
-    this.details = const {},
+    super.details = const {},
   });
 
-  final String id;
   final int position;
   final DateTime updatedAt;
-  final Map<String, Object?> details;
 }
 
 class LocalHistoryDatabase {

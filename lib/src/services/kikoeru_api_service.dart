@@ -1209,6 +1209,29 @@ class KikoeruApiService {
     }
   }
 
+  Future<Work?> findWorkOnSource(
+    Work work,
+    AudioSource target, {
+    CancelToken? cancelToken,
+  }) async {
+    final code = work.releaseCode;
+    if (code == null) return null;
+    final result = await searchWorks(
+      keyword: code,
+      source: target,
+      cancelToken: cancelToken,
+    );
+    for (final row in result['works'] as List? ?? const []) {
+      final match = Work.fromJson(row as Map<String, dynamic>);
+      if (match.audioSource == target &&
+          match.releaseCode != null &&
+          match.localFavoriteId == work.localFavoriteId) {
+        return match;
+      }
+    }
+    return null;
+  }
+
   // Search API - 新版搜索接口
   Future<Map<String, dynamic>> searchWorks({
     required String keyword, // 搜索关键词（可以是组合的搜索条件）

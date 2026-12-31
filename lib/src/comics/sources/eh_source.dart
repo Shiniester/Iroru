@@ -106,6 +106,7 @@ class EhSource extends ComicSource {
             .replaceAll("'", '') ??
         '';
     final title = doc.querySelector('#gj')?.text.trim();
+    final favoriteLink = doc.querySelector('#favoritelink')?.text.trim();
     return Comic(
       source: key,
       id: id,
@@ -120,8 +121,8 @@ class EhSource extends ComicSource {
       chapters: [ComicChapter(id, '1')],
       rating: doc.querySelector('#rating_label')?.text,
       extra: {
-        'isFavorite':
-            doc.querySelector('#favoritelink')?.text != 'Add to Favorites',
+        if (isLoggedIn && favoriteLink != null && favoriteLink.isNotEmpty)
+          'isFavorite': favoriteLink != 'Add to Favorites',
         if (postedDate != null) 'sourceDate': postedDate,
         if (postedDate?.isNotEmpty == true) 'publishedAt': postedDate,
         if (authors.isNotEmpty) 'authors': authors,

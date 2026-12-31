@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:intl/intl.dart';
 
 import '../providers/works_provider.dart' show LayoutType;
 import '../utils/collection_grid_layout.dart';
@@ -21,12 +22,16 @@ class LocalHistoryCard extends StatelessWidget {
     this.resumeLabel,
     this.resumeIcon = Icons.play_arrow,
     this.onRemove,
+    this.historyTime,
     this.progressTitle,
     this.progressText,
     this.progressTrailing,
     this.progressValue,
     this.coverOverlay,
+    this.coverAction,
   });
+
+  static final _timeFormat = DateFormat('yyyy-MM-dd HH:mm');
 
   final LayoutType layoutType;
   final String title;
@@ -37,11 +42,13 @@ class LocalHistoryCard extends StatelessWidget {
   final String? resumeLabel;
   final IconData resumeIcon;
   final VoidCallback? onRemove;
+  final DateTime? historyTime;
   final String? progressTitle;
   final String? progressText;
   final String? progressTrailing;
   final double? progressValue;
   final Widget Function(double scale)? coverOverlay;
+  final Widget? coverAction;
 
   @override
   Widget build(BuildContext context) {
@@ -85,26 +92,30 @@ class LocalHistoryCard extends StatelessWidget {
                   end: 8 * scale,
                   child: coverOverlay!(scale),
                 ),
-              if (onResume != null)
+              if (coverAction != null || onResume != null)
                 PositionedDirectional(
                   end: 8,
                   bottom: 8,
                   child: Material(
-                    color: colors.primary,
+                    color: coverAction == null
+                        ? colors.primary
+                        : colors.surface,
                     shape: const CircleBorder(),
                     elevation: 4,
-                    child: IconButton(
-                      tooltip: resumeLabel,
-                      onPressed: onResume,
-                      icon: Icon(resumeIcon),
-                      iconSize: isList ? 20 : 24,
-                      color: colors.onPrimary,
-                      constraints: BoxConstraints.tightFor(
-                        width: isList ? 36 : 44,
-                        height: isList ? 36 : 44,
-                      ),
-                      padding: EdgeInsets.zero,
-                    ),
+                    child:
+                        coverAction ??
+                        IconButton(
+                          tooltip: resumeLabel,
+                          onPressed: onResume,
+                          icon: Icon(resumeIcon),
+                          iconSize: isList ? 20 : 24,
+                          color: colors.onPrimary,
+                          constraints: BoxConstraints.tightFor(
+                            width: isList ? 36 : 44,
+                            height: isList ? 36 : 44,
+                          ),
+                          padding: EdgeInsets.zero,
+                        ),
                   ),
                 ),
             ],
@@ -184,6 +195,16 @@ class LocalHistoryCard extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     mainAxisSize: MainAxisSize.min,
                     children: [
+                      if (historyTime case final time?) ...[
+                        Text(
+                          _timeFormat.format(time.toLocal()),
+                          style: TextStyle(
+                            fontSize: 11,
+                            color: colors.onSurfaceVariant,
+                          ),
+                        ),
+                        const SizedBox(height: 4),
+                      ],
                       if (progressTitle != null)
                         Text(
                           progressTitle!,

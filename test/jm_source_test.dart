@@ -87,6 +87,7 @@ void main() {
                   {
                     'id': 'comic-$page',
                     'name': 'Comic $page',
+                    'author': 'Artist',
                     'description': 'Synopsis',
                   },
                 ];
@@ -97,6 +98,7 @@ void main() {
             'code': 200,
             'data': {
               'name': 'Comic detail',
+              'author': ['Artist', 'Coauthor'],
               'description': 'Synopsis',
               'series': [],
             },
@@ -120,6 +122,7 @@ void main() {
       addTearDown(http.dispose);
 
       final first = await source.explore();
+      expect(first.items.single.authors, ['Artist']);
       expect(
         first.items.single.cover,
         'https://images-first.example/media/albums/comic-1_3x4.jpg',
@@ -135,6 +138,7 @@ void main() {
       expect(empty.next, isNull);
 
       final comic = await source.details('comic-1');
+      expect(comic.authors, ['Artist', 'Coauthor']);
       final page = (await source.pages(comic, comic.chapters.single)).single;
       expect(
         page.url,

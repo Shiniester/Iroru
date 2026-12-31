@@ -4,6 +4,7 @@ import 'package:flutter/gestures.dart' show DragStartBehavior, kTouchSlop;
 import 'package:flutter/material.dart';
 
 import '../utils/system_ui_style.dart';
+import 'app_navigation_scope.dart';
 import 'settings_section.dart';
 
 class LibraryPageScaffold extends StatefulWidget {
@@ -37,19 +38,64 @@ class LibraryPageScaffold extends StatefulWidget {
 }
 
 class _LibraryPageScaffoldState extends State<LibraryPageScaffold> {
+  final _scaffoldKey = GlobalKey<ScaffoldState>();
   final GlobalKey<_LibraryDrawerLifecycleState> _drawerLifecycleKey =
       GlobalKey<_LibraryDrawerLifecycleState>();
+  AppNavigationController? _rail;
+  ModalRoute<dynamic>? _route;
   VoidCallback? _pendingDrawerAction;
   double _drawerDragDistance = 0;
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final rail = MediaQuery.orientationOf(context) == Orientation.landscape
+        ? AppNavigationScope.maybeOf(context)
+        : null;
+    final route = ModalRoute.of(context);
+    if (rail != _rail || route != _route) {
+      _rail?.setLibraryActions(_route!, null);
+      _rail = rail;
+      _route = route;
+    }
+  }
+
+  @override
+  void dispose() {
+    _rail?.setLibraryActions(_route!, null);
+    super.dispose();
+  }
+
+  @override
   void didUpdateWidget(LibraryPageScaffold oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (!widget.deferDrawerActions) _pendingDrawerAction = null;
+    if (oldWidget.deferDrawerActions && !widget.deferDrawerActions) {
+      _pendingDrawerAction = null;
+    }
+  }
+
+  void _toggleDrawer() {
+    final scaffold = _scaffoldKey.currentState!;
+    if (scaffold.isDrawerOpen) {
+      scaffold.closeDrawer();
+    } else {
+      scaffold.openDrawer();
+    }
+  }
+
+  void _searchFromRail() {
+    if (_rail?.libraryActions?.toggleDrawer != _toggleDrawer) return;
+    if (_drawerLifecycleKey.currentState != null) {
+      _pendingDrawerAction = _searchFromRail;
+      _scaffoldKey.currentState!.closeDrawer();
+      return;
+    }
+    widget.onSearch?.call();
   }
 
   void _onDrawerChanged(bool isOpened) {
     if (isOpened) _pendingDrawerAction = null;
+    if (_rail != null) setState(() {});
   }
 
   void _deferDrawerAction(BuildContext context, VoidCallback action) {
@@ -63,11 +109,7 @@ class _LibraryPageScaffoldState extends State<LibraryPageScaffold> {
       if (!mounted || _drawerLifecycleKey.currentState != null) return;
       final action = _pendingDrawerAction;
       _pendingDrawerAction = null;
-      if (action == null ||
-          !widget.deferDrawerActions ||
-          ModalRoute.of(context)?.isCurrent != true) {
-        return;
-      }
+      if (action == null || _route?.isCurrent != true) return;
       action();
     });
   }
@@ -76,114 +118,122 @@ class _LibraryPageScaffoldState extends State<LibraryPageScaffold> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final width = MediaQuery.sizeOf(context).width;
+    _rail?.setLibraryActions(_route!, (
+      toggleDrawer: _toggleDrawer,
+      drawerOpen: _scaffoldKey.currentState?.isDrawerOpen ?? false,
+      search: widget.onSearch == null ? null : _searchFromRail,
+      searchHint: widget.searchHint,
+    ));
     return AnnotatedRegion(
       value: transparentSystemBarsForBrightness(theme.brightness),
       child: Scaffold(
+        key: _scaffoldKey,
         onDrawerChanged: _onDrawerChanged,
         drawer: Drawer(
           key: const ValueKey('library-drawer'),
           backgroundColor: theme.scaffoldBackgroundColor,
           width: math.min(200, width - 48),
-          child: widget.deferDrawerActions
-              ? _LibraryDrawerLifecycle(
-                  key: _drawerLifecycleKey,
-                  onDisposed: _onDrawerChildDisposed,
-                  child: _drawerContent(),
-                )
-              : _drawerContent(),
+          child: _LibraryDrawerLifecycle(
+            key: _drawerLifecycleKey,
+            onDisposed: _onDrawerChildDisposed,
+            child: _drawerContent(),
+          ),
         ),
         floatingActionButton: widget.floatingActionButton,
         bottomNavigationBar: widget.bottomNavigationBar,
         body: Column(
           children: [
-            SafeArea(
-              bottom: false,
-              child: Padding(
-                key: const ValueKey('library-page-header'),
-                padding: const EdgeInsets.fromLTRB(12, 8, 12, 12),
-                child: Row(
-                  children: [
-                    Builder(
-                      builder: (context) => Tooltip(
-                        message: MaterialLocalizations.of(
-                          context,
-                        ).openAppDrawerTooltip,
-                        child: FilledButton.icon(
-                          key: const ValueKey('library-menu-button'),
-                          style: FilledButton.styleFrom(
-                            minimumSize: const Size(0, 48),
-                            padding: const EdgeInsets.all(12),
-                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                            textStyle: theme.textTheme.titleSmall,
-                            foregroundColor: theme.colorScheme.onSurface,
-                            backgroundColor:
-                                theme.colorScheme.surfaceContainerHighest,
-                            side: BorderSide.none,
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(28),
+            if (_rail != null)
+              SizedBox(height: MediaQuery.paddingOf(context).top)
+            else
+              SafeArea(
+                bottom: false,
+                child: Padding(
+                  key: const ValueKey('library-page-header'),
+                  padding: const EdgeInsets.fromLTRB(12, 8, 12, 12),
+                  child: Row(
+                    children: [
+                      Builder(
+                        builder: (context) => Tooltip(
+                          message: MaterialLocalizations.of(
+                            context,
+                          ).openAppDrawerTooltip,
+                          child: FilledButton.icon(
+                            key: const ValueKey('library-menu-button'),
+                            style: FilledButton.styleFrom(
+                              minimumSize: const Size(0, 48),
+                              padding: const EdgeInsets.all(12),
+                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                              textStyle: theme.textTheme.titleSmall,
+                              foregroundColor: theme.colorScheme.onSurface,
+                              backgroundColor:
+                                  theme.colorScheme.surfaceContainerHighest,
+                              side: BorderSide.none,
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(28),
+                              ),
                             ),
+                            icon: const Icon(Icons.menu, size: 20),
+                            label: ConstrainedBox(
+                              constraints: BoxConstraints(
+                                maxWidth: math.min(110, width * .25),
+                              ),
+                              child: Text(
+                                widget.title,
+                                key: const ValueKey('library-page-title'),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                            onPressed: () => Scaffold.of(context).openDrawer(),
                           ),
-                          icon: const Icon(Icons.menu, size: 20),
-                          label: ConstrainedBox(
-                            constraints: BoxConstraints(
-                              maxWidth: math.min(110, width * .25),
-                            ),
-                            child: Text(
-                              widget.title,
-                              key: const ValueKey('library-page-title'),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ),
-                          onPressed: () => Scaffold.of(context).openDrawer(),
                         ),
                       ),
-                    ),
-                    if (widget.onSearch != null) const SizedBox(width: 8),
-                    if (widget.onSearch != null)
-                      Expanded(
-                        child: Semantics(
-                          button: true,
-                          child: Material(
-                            color: theme.colorScheme.surfaceContainerHighest,
-                            borderRadius: BorderRadius.circular(28),
-                            child: InkWell(
-                              key: const ValueKey('library-page-search'),
-                              onTap: widget.onSearch,
+                      if (widget.onSearch != null) const SizedBox(width: 8),
+                      if (widget.onSearch != null)
+                        Expanded(
+                          child: Semantics(
+                            button: true,
+                            child: Material(
+                              color: theme.colorScheme.surfaceContainerHighest,
                               borderRadius: BorderRadius.circular(28),
-                              child: Padding(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 14,
-                                  vertical: 14,
-                                ),
-                                child: Row(
-                                  children: [
-                                    const Icon(Icons.search, size: 20),
-                                    const SizedBox(width: 8),
-                                    Expanded(
-                                      child: Text(
-                                        widget.searchHint,
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: theme.textTheme.bodyMedium
-                                            ?.copyWith(
-                                              color: theme
-                                                  .colorScheme
-                                                  .onSurfaceVariant,
-                                            ),
+                              child: InkWell(
+                                key: const ValueKey('library-page-search'),
+                                onTap: widget.onSearch,
+                                borderRadius: BorderRadius.circular(28),
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 14,
+                                    vertical: 14,
+                                  ),
+                                  child: Row(
+                                    children: [
+                                      const Icon(Icons.search, size: 20),
+                                      const SizedBox(width: 8),
+                                      Expanded(
+                                        child: Text(
+                                          widget.searchHint,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: theme.textTheme.bodyMedium
+                                              ?.copyWith(
+                                                color: theme
+                                                    .colorScheme
+                                                    .onSurfaceVariant,
+                                              ),
+                                        ),
                                       ),
-                                    ),
-                                  ],
+                                    ],
+                                  ),
                                 ),
                               ),
                             ),
                           ),
                         ),
-                      ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
-            ),
             if (widget.topNotice != null) widget.topNotice!,
             Expanded(
               child: Builder(

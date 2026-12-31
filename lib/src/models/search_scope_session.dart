@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'work.dart';
 import 'history_record.dart';
+import 'local_media_item.dart';
 import 'download_task.dart';
 import 'search_query.dart';
 
@@ -9,12 +10,14 @@ class ScopedSearchEntry {
   const ScopedSearchEntry({
     required this.work,
     this.historyRecord,
+    this.localFavorite,
     this.downloadTasks = const [],
     this.playlistNames = const [],
   });
 
   final Work work;
   final HistoryRecord? historyRecord;
+  final LocalMediaItem? localFavorite;
   final List<DownloadTask> downloadTasks;
   final List<String> playlistNames;
 
@@ -26,6 +29,7 @@ class ScopedSearchEntry {
   }) => ScopedSearchEntry(
     work: work ?? this.work,
     historyRecord: historyRecord ?? this.historyRecord,
+    localFavorite: localFavorite,
     downloadTasks: downloadTasks ?? this.downloadTasks,
     playlistNames: playlistNames ?? this.playlistNames,
   );
@@ -53,6 +57,8 @@ class SearchScopeSession {
     String accountKey,
     ScopedSearchEntry entry,
   ) {
+    // Local favorites stay live while a search is open.
+    if (query.scope == SearchScope.localFavorites) return entry;
     final source = _entries.putIfAbsent(
       _sourceKey(query, accountKey),
       () => <int, ScopedSearchEntry>{},
@@ -89,6 +95,7 @@ class SearchScopeSession {
   }
 
   void markComplete(SearchQuery query, String accountKey) {
+    if (query.scope == SearchScope.localFavorites) return;
     _completedSources.add(_sourceKey(query, accountKey));
   }
 }

@@ -7666,6 +7666,36 @@ abstract class S {
   /// **'Sources'**
   String get librarySources;
 
+  /// Switch the current audio work to another source.
+  ///
+  /// In en, this message translates to:
+  /// **'Switch audio source'**
+  String get switchWorkSource;
+
+  /// Switch to the same catalog number on another video source.
+  ///
+  /// In en, this message translates to:
+  /// **'Switch video source'**
+  String get switchVideoSource;
+
+  /// Switch to a comic with the same title on another source.
+  ///
+  /// In en, this message translates to:
+  /// **'Switch comic source'**
+  String get switchComicSource;
+
+  /// No matching release on the requested audio source.
+  ///
+  /// In en, this message translates to:
+  /// **'This work wasn\'t found on {source}.'**
+  String workSourceNotFound(String source);
+
+  /// Lookup failed while changing the current work's source.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t load this work from {source}. Try again.'**
+  String workSourceLoadFailed(String source);
+
   /// Sidebar group for source sign-in and account collections.
   ///
   /// In en, this message translates to:
@@ -7719,6 +7749,54 @@ abstract class S {
   /// In en, this message translates to:
   /// **'No local history'**
   String get noLocalHistory;
+
+  /// Audio or video favorites saved only on this device.
+  ///
+  /// In en, this message translates to:
+  /// **'Local favorites'**
+  String get localFavorites;
+
+  /// Tooltip for the empty star on an audio work, comic, or video.
+  ///
+  /// In en, this message translates to:
+  /// **'Add to local favorites'**
+  String get addLocalFavorite;
+
+  /// Tooltip for the filled star on an audio work, comic, or video.
+  ///
+  /// In en, this message translates to:
+  /// **'Remove from local favorites'**
+  String get removeLocalFavorite;
+
+  /// Save a comic to the source account's favorites.
+  ///
+  /// In en, this message translates to:
+  /// **'Add to online favorites'**
+  String get addSourceFavorite;
+
+  /// Remove a comic from the source account's favorites.
+  ///
+  /// In en, this message translates to:
+  /// **'Remove from online favorites'**
+  String get removeSourceFavorite;
+
+  /// Empty state for local audio and video favorites.
+  ///
+  /// In en, this message translates to:
+  /// **'No local favorites yet. Select the star to add one.'**
+  String get noLocalFavorites;
+
+  /// Shown when reading local favorites fails.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t load local favorites. Try again.'**
+  String get localFavoritesLoadFailed;
+
+  /// Shown when adding or removing a local favorite fails.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t update local favorites. Try again.'**
+  String get localFavoriteSaveFailed;
 
   /// No description provided for @libraryFavorites.
   ///

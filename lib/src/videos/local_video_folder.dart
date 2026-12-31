@@ -4,6 +4,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
+import 'package:shared_preferences/shared_preferences.dart';
 
 const localVideoExtensions = {
   '3gp',
@@ -30,6 +31,33 @@ bool isLocalVideoFile(String path) {
 }
 
 typedef LocalVideoFolder = ({String id, String name});
+
+const localVideoFolderKey = 'local_video_folder';
+
+LocalVideoFolder? savedLocalVideoFolder(SharedPreferences prefs) {
+  final stored = prefs.getStringList(localVideoFolderKey);
+  if (stored == null || stored.length != 2) return null;
+  return (id: stored[0], name: stored[1]);
+}
+
+Future<bool> canOpenLocalVideoFile(String path) async {
+  if (Uri.tryParse(path)?.scheme == 'content') return true;
+  final file = File(path);
+  if (await file.exists()) return true;
+  if (defaultTargetPlatform != TargetPlatform.iOS &&
+      defaultTargetPlatform != TargetPlatform.macOS) {
+    return false;
+  }
+  // Listing the saved folder restores its security-scoped access on Apple platforms.
+  try {
+    final folder = savedLocalVideoFolder(await SharedPreferences.getInstance());
+    if (folder == null) return false;
+    await listLocalVideoFiles(folder);
+    return file.exists();
+  } catch (_) {
+    return false;
+  }
+}
 
 typedef LocalVideoFile = ({
   String name,

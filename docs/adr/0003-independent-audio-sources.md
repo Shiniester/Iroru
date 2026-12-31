@@ -23,6 +23,11 @@ History and downloads combine entries from both sources and identify their
 origin. A work's identity includes its source: even when both catalogs contain
 the same release, each retains its own history and downloads.
 
+Local Favorites combine releases by their catalog code, such as an RJ number.
+Opening an online favorite prefers an exact ASMR.ONE match and falls back to
+the saved work. Switching sources on the Work Details Screen changes only the
+open work. Each source keeps its own playback, history, and download IDs.
+
 Kikoeru keeps its positive integer work IDs. Japanese ASMR's positive page IDs
 map to negative internal work IDs; the real RJ code remains display metadata.
 This gives each provider a distinct namespace within the existing integer-keyed

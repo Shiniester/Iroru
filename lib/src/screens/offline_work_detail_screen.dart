@@ -28,12 +28,16 @@ import '../utils/string_utils.dart';
 import '../utils/audio_source_headers.dart';
 import '../widgets/cover_preview_dialog.dart';
 import '../widgets/work_detail/work_title_header.dart';
+import '../widgets/work_detail/work_local_favorite_button.dart';
+import '../widgets/work_detail/work_source_menu.dart';
 import '../widgets/work_detail/work_metadata_sections.dart';
 import '../widgets/work_detail/work_extra_sections.dart';
 import '../widgets/work_detail/work_cover_frame.dart';
 import '../widgets/work_detail/work_detail_responsive_layout.dart';
 import '../widgets/work_detail_route_readiness.dart';
 import '../widgets/app_navigation_scope.dart';
+import '../widgets/app_bottom_dock_transition.dart';
+import 'work_detail_screen.dart';
 
 /// 离线作品详情页 - 使用下载时保存的元数据展示作品信息
 /// 不依赖网络请求，完全离线可用
@@ -54,6 +58,21 @@ class OfflineWorkDetailScreen extends ConsumerStatefulWidget {
     this.localWorkDirPath,
     this.fileTree,
   });
+
+  factory OfflineWorkDetailScreen.fromDownload({
+    required Work work,
+    required Directory directory,
+    required Map<String, dynamic>? metadata,
+  }) => OfflineWorkDetailScreen(
+    work: work,
+    localCoverPath: DownloadService.instance.localCoverPathForMetadata(
+      directory,
+      metadata,
+    ),
+    localCoverRelativePath: metadata?['localCoverPath'] as String?,
+    localWorkDirPath: directory.path,
+    fileTree: metadata?['children'] as List<dynamic>?,
+  );
 
   @override
   ConsumerState<OfflineWorkDetailScreen> createState() =>
@@ -377,6 +396,11 @@ class _OfflineWorkDetailScreenState
                 tooltip: S.of(context).exportAsZip,
                 onPressed: _exportWork,
               ),
+              WorkLocalFavoriteButton(
+                work: widget.work,
+                ready: _deferredContentReady,
+                offline: widget.isOffline,
+              ),
             ],
             title: GestureDetector(
               onLongPress: () => _copyToClipboard(
@@ -386,11 +410,16 @@ class _OfflineWorkDetailScreenState
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Text(
-                    widget.work.displayId,
-                    style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                      fontWeight: FontWeight.bold,
-                      fontSize: 18,
+                  Flexible(
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text(
+                        widget.work.displayId,
+                        style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                          fontWeight: FontWeight.bold,
+                          fontSize: 18,
+                        ),
+                      ),
                     ),
                   ),
                   if (widget.isOffline) ...[
@@ -473,9 +502,28 @@ class _OfflineWorkDetailScreenState
                     onCopy: (title) =>
                         _copyToClipboard(title, S.of(context).titleLabel),
                   ),
-                  if (work.release?.isNotEmpty == true) ...[
+                  if (work.releaseCode != null ||
+                      work.release?.isNotEmpty == true) ...[
                     const SizedBox(height: 8),
-                    WorkReleaseDateSection(release: work.release),
+                    Wrap(
+                      spacing: 8,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        if (work.releaseCode != null)
+                          WorkSourceMenu(
+                            work: work,
+                            onSelected: (selected) => pushWorkDetailRoute(
+                              context,
+                              builder: (_) => WorkDetailScreen(
+                                work: selected,
+                                alternateWork: work,
+                              ),
+                            ),
+                          ),
+                        if (work.release?.isNotEmpty == true)
+                          WorkReleaseDateSection(release: work.release),
+                      ],
+                    ),
                   ],
                   const SizedBox(height: 16),
                   WorkCreatorChipsSection(work: work, onCopy: _copyToClipboard),

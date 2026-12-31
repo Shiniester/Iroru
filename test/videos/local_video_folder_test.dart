@@ -1,10 +1,45 @@
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:iroru/src/videos/local_video_folder.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  test('local video favorites accept Android document URIs', () async {
+    expect(await canOpenLocalVideoFile('content://media/video/42'), isTrue);
+  });
+
+  test(
+    'local video favorites restore access to the saved Apple folder',
+    () async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+      final root = await Directory.systemTemp.createTemp('iroru-saved-videos');
+      addTearDown(() => root.delete(recursive: true));
+      final video = File.fromUri(root.uri.resolve('clip.mp4'));
+      SharedPreferences.setMockInitialValues({
+        localVideoFolderKey: ['saved-bookmark', 'Movies'],
+      });
+      const channel = MethodChannel(
+        'com.meteor.kikoeruflutter/local_video_folder',
+      );
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        expect(call.method, 'listVideos');
+        expect(call.arguments['id'], 'saved-bookmark');
+        await video.create();
+        return [];
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      expect(await canOpenLocalVideoFile(video.path), isTrue);
+    },
+  );
+
   test(
     'lists video files recursively without following directory links',
     () async {

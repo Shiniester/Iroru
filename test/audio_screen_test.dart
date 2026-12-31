@@ -3,7 +3,11 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:ui' as ui;
 import 'package:iroru/src/comics/ui/comic_screen.dart';
+import 'package:iroru/src/videos/ui/video_downloads_screen.dart';
 import 'package:iroru/src/videos/ui/video_screen.dart';
+import 'package:iroru/src/videos/ui/video_search_screen.dart';
+import 'package:iroru/src/videos/ui/video_settings_screen.dart';
+import 'package:iroru/src/videos/video_downloads.dart';
 import 'package:iroru/src/videos/video_providers.dart';
 import 'package:flutter/material.dart';
 import 'package:file_picker/file_picker.dart';
@@ -20,6 +24,7 @@ import 'package:iroru/src/models/download_task_change.dart';
 import 'package:iroru/src/providers/download_provider.dart';
 import 'package:iroru/src/providers/audio_provider.dart';
 import 'package:iroru/src/providers/history_provider.dart';
+import 'package:iroru/src/providers/local_favorites_provider.dart';
 import 'package:iroru/src/providers/collection_layout_provider.dart';
 import 'package:iroru/src/providers/my_reviews_provider.dart';
 import 'package:iroru/src/providers/playlists_provider.dart';
@@ -81,6 +86,8 @@ import 'package:iroru/src/widgets/pagination_bar.dart';
 import 'package:iroru/src/utils/snackbar_util.dart';
 import 'package:iroru/src/widgets/settings_section.dart';
 import 'package:iroru/src/widgets/works_grid_view.dart';
+
+import 'helpers/fake_local_favorites_database.dart';
 
 class _Reviews extends MyReviewsNotifier {
   _Reviews(Ref ref) : super(KikoeruApiService(), ref);
@@ -202,6 +209,19 @@ class _Works extends WorksNotifier {
 
 class _SubtitleLibrary extends SubtitleLibraryNotifier {}
 
+class _FailFirstFavoriteSave extends FakeLocalFavoritesDatabase {
+  var _first = true;
+
+  @override
+  Future<void> save(LocalFavoriteType type, LocalMediaItem item) async {
+    if (_first) {
+      _first = false;
+      throw const FileSystemException('Cannot write favorites');
+    }
+    await super.save(type, item);
+  }
+}
+
 class _EmptyPlaylistsApi extends KikoeruApiService {
   @override
   Future<Map<String, dynamic>> getUserPlaylists({
@@ -242,6 +262,52 @@ class _PendingDetailsApi extends KikoeruApiService {
     int? seed,
     dynamic cancelToken,
   }) async => {'works': <dynamic>[]};
+}
+
+class _SourceDetailsApi extends _PendingDetailsApi {
+  final searches = <(audio_source.AudioSource, String)>[];
+  final results = <Map<String, dynamic>>[];
+  bool failSearch = false;
+
+  @override
+  Future<Map<String, dynamic>> searchWorks({
+    required String keyword,
+    int page = 1,
+    int pageSize = 40,
+    audio_source.AudioSource source = audio_source.AudioSource.asmrOne,
+    List<SearchCondition> conditions = const [],
+    String? order,
+    String? sort,
+    int? subtitle,
+    int? seed,
+    bool includeTranslationWorks = true,
+    AgeRating ageRating = AgeRating.all,
+    dynamic cancelToken,
+  }) async {
+    searches.add((source, keyword));
+    if (failSearch) throw const SocketException('Offline');
+    return {'works': results};
+  }
+
+  @override
+  Future<Map<String, dynamic>> getWork(
+    int id, {
+    bool forceRefresh = false,
+    dynamic cancelToken,
+  }) async => {'id': id, 'title': 'Details $id'};
+}
+
+Future<void> _changeWorkSource(WidgetTester tester, String label) async {
+  final s = S.of(tester.element(find.byType(WorkDetailScreen)));
+  final menu = find.byTooltip(s.switchWorkSource);
+  await tester.ensureVisible(menu);
+  await tester.pumpAndSettle();
+  await tester.tap(menu);
+  await tester.pumpAndSettle();
+  await tester.tap(
+    find.widgetWithText(CheckedPopupMenuItem<audio_source.AudioSource>, label),
+  );
+  await tester.pumpAndSettle();
 }
 
 class _PendingCoverLease extends Fake implements RemoteAssetLease {
@@ -293,6 +359,13 @@ class _NoImageCache extends Fake implements BaseCacheManager {
   }) => const Stream.empty();
 }
 
+class _EmptyVideoDownloads extends VideoDownloads {
+  _EmptyVideoDownloads({required super.client, required super.library});
+
+  @override
+  Future<void> initialize() async {}
+}
+
 Future<void> _pumpAudioScreen(
   WidgetTester tester,
   ValueNotifier<bool> reduced, {
@@ -306,6 +379,7 @@ Future<void> _pumpAudioScreen(
   KikoeruApiService? detailApi,
   PlayerWorkDetailsData? playerWorkDetails,
   ArtworkSeedLoader? artworkSeedLoader,
+  LocalFavoritesDatabase? favorites,
 }) async {
   final navigationController = screen is MainScreen
       ? AppNavigationController()
@@ -315,6 +389,8 @@ Future<void> _pumpAudioScreen(
   }
   final app = ProviderScope(
     overrides: [
+      if (favorites != null)
+        localFavoritesDatabaseProvider.overrideWithValue(favorites),
       if (detailApi != null)
         kikoeruApiServiceProvider.overrideWithValue(detailApi),
       if (detailApi != null)
@@ -341,6 +417,12 @@ Future<void> _pumpAudioScreen(
         (ref) => Stream.value(const DownloadTaskSummary.empty()),
       ),
       downloadTaskIdsProvider.overrideWith((ref) => Stream.value(<String>[])),
+      videoDownloadsProvider.overrideWith(
+        (ref) => _EmptyVideoDownloads(
+          client: ref.read(videoClientProvider),
+          library: ref.read(videoLibraryProvider),
+        ),
+      ),
       currentTrackProvider.overrideWith(
         (ref) => currentTrackStream ?? Stream.value(track),
       ),
@@ -434,6 +516,7 @@ LibraryPageScaffold _library(WidgetTester tester) => tester.widget(
 String _pageLabel(S s, String page) => switch (page) {
   'onlineMarks' => s.libraryMarks,
   'history' => s.libraryHistory,
+  'localFavorites' => s.localFavorites,
   'playlists' => s.libraryFavorites,
   'downloads' => s.libraryDownloads,
   'subtitleLibrary' => s.librarySubtitles,
@@ -548,6 +631,8 @@ class _AuthenticatedAudio extends AuthNotifier {
   int retryCalls = 0;
   Completer<bool>? retryResult;
 
+  void browseAnonymously(String host) => state = AuthState(host: host);
+
   void setOffline(bool offline) {
     state = state.copyWith(
       isLoggedIn: !offline,
@@ -603,7 +688,7 @@ void main() {
                 as _AuthenticatedAudio;
         final navigation = AppNavigationScope.of(context);
         final s = S.of(context);
-        final header = find.byKey(const ValueKey('library-page-header'));
+        final header = find.byKey(const ValueKey('library-menu-button'));
         final initialTop = tester.getTopLeft(header).dy;
         auth.setOffline(true);
         await tester.pumpAndSettle();
@@ -991,7 +1076,12 @@ void main() {
       final s = S.of(tester.element(find.byType(AudioScreen)));
       List<String> pageTitles() =>
           _audioPageTiles(tester).map((tile) => tile.title).toList();
-      expect(pageTitles(), [s.navHome, s.libraryHistory, s.libraryDownloads]);
+      expect(pageTitles(), [
+        s.navHome,
+        s.libraryHistory,
+        s.libraryDownloads,
+        s.localFavorites,
+      ]);
       expect(
         _library(tester).drawerChildren.whereType<LibraryDrawerSection>().any(
           (section) => section.title == s.libraryAccount,
@@ -1014,9 +1104,277 @@ void main() {
         s.displayModeRecommended,
         s.libraryHistory,
         s.libraryDownloads,
+        s.localFavorites,
       ]);
       expect(_library(tester).title, s.navHome);
       expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets('audio local favorites open details and reflect removal', (
+    tester,
+  ) async {
+    final favorites = FakeLocalFavoritesDatabase();
+    const work = Work(id: -42, title: 'Saved audio');
+    await favorites.save(
+      LocalFavoriteType.audio,
+      LocalMediaItem(id: '-42', details: work.toJson()),
+    );
+    final api = _PendingDetailsApi();
+    final reduced = ValueNotifier(true);
+    addTearDown(reduced.dispose);
+    await _pumpAudioScreen(
+      tester,
+      reduced,
+      detailApi: api,
+      favorites: favorites,
+    );
+    final s = S.of(tester.element(find.byType(AudioScreen)));
+    _requestAudioPage(tester, 'localFavorites');
+    await tester.pumpAndSettle();
+    expect(_library(tester).title, s.localFavorites);
+    expect(find.text(work.title), findsOneWidget);
+    expect(find.text(work.sourceLabel), findsOneWidget);
+    await tester.tap(find.text(work.title));
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<WorkDetailScreen>(find.byType(WorkDetailScreen)).work.id,
+      work.id,
+    );
+    await tester.tap(find.byTooltip(s.removeLocalFavorite));
+    await tester.pumpAndSettle();
+    expect(find.byTooltip(s.addLocalFavorite), findsOneWidget);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(find.text(s.noLocalFavorites), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('library-page-search')));
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<SearchScreen>(find.byType(SearchScreen)).scope,
+      SearchScope.localFavorites,
+    );
+  });
+
+  testWidgets(
+    'anonymous audio favorites keep metadata and survive a failed save',
+    (tester) async {
+      final favorites = _FailFirstFavoriteSave();
+      final api = _PendingDetailsApi()
+        ..metadata.complete({
+          'id': 42,
+          'title': 'Fetched title',
+          'progress': 'listening',
+          'userRating': 4,
+          'tags': [
+            {'id': 12, 'name': 'Rain', 'myVote': 1},
+          ],
+        });
+      final reduced = ValueNotifier(true);
+      addTearDown(reduced.dispose);
+      await _pumpAudioScreen(
+        tester,
+        reduced,
+        detailApi: api,
+        favorites: favorites,
+        screen: const WorkDetailScreen(
+          work: Work(id: 42, title: 'Original title'),
+        ),
+      );
+      final context = tester.element(find.byType(WorkDetailScreen));
+      final s = S.of(context);
+      final container = ProviderScope.containerOf(context);
+      final auth = container.read(authProvider.notifier) as _AuthenticatedAudio;
+      auth.browseAnonymously('https://api.asmr.one');
+      await tester.pumpAndSettle();
+      expect(container.read(authProvider).isAnonymous, isTrue);
+      await tester.tap(find.byTooltip(s.addLocalFavorite));
+      await tester.pumpAndSettle();
+      expect(find.text(s.localFavoriteSaveFailed), findsOneWidget);
+      expect(find.byTooltip(s.addLocalFavorite), findsOneWidget);
+      expect(await favorites.list(LocalFavoriteType.audio), isEmpty);
+      await tester.tap(find.byTooltip(s.addLocalFavorite));
+      await tester.pumpAndSettle();
+      expect(find.byTooltip(s.removeLocalFavorite), findsOneWidget);
+      final item = (await favorites.list(LocalFavoriteType.audio)).single;
+      final saved = Work.fromJson(item.details);
+      expect(saved.title, 'Fetched title');
+      expect(saved.tags!.single.name, 'Rain');
+      expect(saved.tags!.single.myVote, isNull);
+      expect(saved.progress, isNull);
+      expect(saved.userRating, isNull);
+      expect(item.details['offline'], isFalse);
+      await tester.pump(const Duration(seconds: 4));
+      await tester.pumpAndSettle();
+    },
+  );
+
+  testWidgets('all audio sources and servers share the same local favorites', (
+    tester,
+  ) async {
+    final db = FakeLocalFavoritesDatabase();
+    const audio = LocalFavoriteType.audio;
+    for (final (key, id, title) in [
+      ('42', 42, 'Official'),
+      ('-42', -42, 'Japanese'),
+      ('84', 84, 'Custom'),
+    ]) {
+      await db.save(
+        audio,
+        LocalMediaItem(id: key, details: {'id': id, 'title': title}),
+      );
+    }
+    final reduced = ValueNotifier(true);
+    addTearDown(reduced.dispose);
+    await _pumpAudioScreen(tester, reduced, favorites: db);
+    final container = ProviderScope.containerOf(
+      tester.element(find.byType(AudioScreen)),
+    );
+    final auth = container.read(authProvider.notifier) as _AuthenticatedAudio;
+    _requestAudioPage(tester, 'localFavorites');
+    await tester.pumpAndSettle();
+    expect(find.text('Official'), findsOneWidget);
+    expect(find.text('Custom'), findsOneWidget);
+    auth.browseAnonymously('https://CUSTOM.example/audio/');
+    await tester.pumpAndSettle();
+    expect(find.text('Custom'), findsOneWidget);
+    expect(find.text('Japanese'), findsOneWidget);
+    expect(find.text('Official'), findsOneWidget);
+    auth.browseAnonymously('https://api.asmr.one');
+    await tester.pumpAndSettle();
+    expect(find.text('Official'), findsOneWidget);
+    expect(find.text('Custom'), findsOneWidget);
+  });
+
+  testWidgets(
+    'a shared favorite prefers ASMR.ONE and switches back to the saved JP post',
+    (tester) async {
+      final favorites = FakeLocalFavoritesDatabase();
+      const saved = Work(
+        id: -150867,
+        title: 'JP title',
+        sourceId: 'RJ01707048',
+      );
+      await favorites.save(
+        LocalFavoriteType.audio,
+        LocalMediaItem(id: saved.localFavoriteId, details: saved.toJson()),
+      );
+      final api = _SourceDetailsApi()
+        ..results.addAll([
+          {'id': 150867, 'title': 'Unrelated post number'},
+          {'id': 99, 'title': 'Wrong prefix', 'source_id': 'BJ01707048'},
+          {'id': 1707048, 'title': 'Exact release'},
+        ]);
+      final reduced = ValueNotifier(true);
+      addTearDown(reduced.dispose);
+      await _pumpAudioScreen(
+        tester,
+        reduced,
+        detailApi: api,
+        favorites: favorites,
+      );
+      final s = S.of(tester.element(find.byType(AudioScreen)));
+      _requestAudioPage(tester, 'localFavorites');
+      await tester.pumpAndSettle();
+      expect(api.searches, isEmpty);
+      await tester.tap(find.text(saved.title));
+      await tester.pumpAndSettle();
+      Work shown() =>
+          tester.widget<WorkDetailScreen>(find.byType(WorkDetailScreen)).work;
+      expect(shown().id, 1707048);
+      expect(api.searches, [(audio_source.AudioSource.asmrOne, 'RJ01707048')]);
+      expect(find.byTooltip(s.removeLocalFavorite), findsOneWidget);
+      await _changeWorkSource(tester, 'JP-ASMR');
+      expect(shown().id, saved.id);
+      expect(find.byTooltip(s.removeLocalFavorite), findsOneWidget);
+      await _changeWorkSource(tester, 'ASMR.ONE');
+      expect(shown().id, 1707048);
+      expect(api.searches, hasLength(1));
+      await tester.tap(find.byTooltip(s.removeLocalFavorite));
+      await tester.pumpAndSettle();
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(find.text(s.noLocalFavorites), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'unknown release stays on the original source when lookup fails',
+    (tester) async {
+      final favorites = FakeLocalFavoritesDatabase();
+      const saved = Work(id: -50, title: 'Saved JP', sourceId: 'VJ01003041');
+      await favorites.save(
+        LocalFavoriteType.audio,
+        LocalMediaItem(id: saved.localFavoriteId, details: saved.toJson()),
+      );
+      final api = _SourceDetailsApi()..failSearch = true;
+      final reduced = ValueNotifier(true);
+      addTearDown(reduced.dispose);
+      await _pumpAudioScreen(
+        tester,
+        reduced,
+        detailApi: api,
+        favorites: favorites,
+      );
+      final s = S.of(tester.element(find.byType(AudioScreen)));
+      _requestAudioPage(tester, 'localFavorites');
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(saved.title));
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<WorkDetailScreen>(find.byType(WorkDetailScreen)).work.id,
+        -50,
+      );
+      api.failSearch = false;
+      api.results.add({'id': 1003041, 'title': 'Wrong prefix'});
+      await _changeWorkSource(tester, 'ASMR.ONE');
+      expect(find.text(s.workSourceNotFound('ASMR.ONE')), findsOneWidget);
+      expect(find.byTooltip(s.removeLocalFavorite), findsOneWidget);
+      expect(
+        tester.widget<WorkDetailScreen>(find.byType(WorkDetailScreen)).work.id,
+        -50,
+      );
+      await tester.pump(const Duration(seconds: 4));
+      await tester.pumpAndSettle();
+    },
+  );
+
+  testWidgets(
+    'switching an ASMR.ONE release checks the JP code and shares its star',
+    (tester) async {
+      final db = FakeLocalFavoritesDatabase();
+      final api = _SourceDetailsApi()
+        ..results.addAll([
+          {'id': -100000061, 'source_id': 'RJ01003041', 'title': 'Unrelated'},
+          {'id': -111, 'source_id': 'VJ01003041', 'title': 'Matching page'},
+        ]);
+      const work = Work(
+        id: 100000061,
+        title: 'Video game',
+        sourceId: 'VJ01003041',
+      );
+      await db.save(
+        LocalFavoriteType.audio,
+        LocalMediaItem(id: work.localFavoriteId, details: work.toJson()),
+      );
+      final reduced = ValueNotifier(true);
+      addTearDown(reduced.dispose);
+      await _pumpAudioScreen(tester, reduced, detailApi: api, favorites: db);
+      final s = S.of(tester.element(find.byType(AudioScreen)));
+      _requestAudioPage(tester, 'localFavorites');
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(work.title));
+      await tester.pumpAndSettle();
+      expect(api.searches, isEmpty);
+      await _changeWorkSource(tester, 'JP-ASMR');
+      expect(api.searches, [(audio_source.AudioSource.jpAsmr, 'VJ01003041')]);
+      expect(
+        tester.widget<WorkDetailScreen>(find.byType(WorkDetailScreen)).work.id,
+        -111,
+      );
+      expect(find.byTooltip(s.removeLocalFavorite), findsOneWidget);
+      await tester.tap(find.byTooltip(s.removeLocalFavorite));
+      await tester.pumpAndSettle();
+      expect(await db.list(LocalFavoriteType.audio), isEmpty);
     },
   );
 
@@ -2525,6 +2883,59 @@ void main() {
     });
   }
 
+  testWidgets('landscape buttons track the selected tab and search scope', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(844, 390);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final reduced = ValueNotifier(true);
+    addTearDown(reduced.dispose);
+    await _pumpAudioScreen(tester, reduced, screen: const MainScreen());
+    final menu = find.byKey(const ValueKey('library-menu-button'));
+    final search = find.byKey(const ValueKey('library-page-search'));
+    final rail = find.byType(NavigationRail);
+    Future<void> selectTab(IconData icon) async {
+      await tester.tap(find.descendant(of: rail, matching: find.byIcon(icon)));
+      await tester.pumpAndSettle();
+    }
+
+    _requestAudioPage(tester, 'history');
+    await tester.pumpAndSettle();
+    await tester.tap(search);
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<SearchScreen>(find.byType(SearchScreen)).scope,
+      SearchScope.history,
+    );
+    expect(tester.widget<IconButton>(menu).onPressed, isNull);
+    expect(tester.widget<IconButton>(search).onPressed, isNull);
+
+    await selectTab(Icons.menu_book_outlined);
+    await tester.tap(menu);
+    await tester.pumpAndSettle();
+    expect(
+      find.descendant(
+        of: find.byType(ComicScreen),
+        matching: find.byType(Drawer),
+      ),
+      findsOneWidget,
+    );
+    await tester.tap(menu);
+    await tester.pumpAndSettle();
+    await selectTab(Icons.settings_outlined);
+    expect(tester.widget<IconButton>(menu).onPressed, isNull);
+    expect(tester.widget<IconButton>(search).onPressed, isNull);
+    await selectTab(Icons.library_music_outlined);
+    expect(find.byType(SearchScreen), findsOneWidget);
+    expect(tester.widget<IconButton>(menu).onPressed, isNull);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(tester.widget<IconButton>(menu).onPressed, isNotNull);
+    expect(tester.widget<IconButton>(search).onPressed, isNotNull);
+    expect(_library(tester).title, 'History');
+  });
+
   testWidgets(
     'landscape NavigationRail remains selected after a tab detail returns',
     (tester) async {
@@ -2823,6 +3234,85 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  testWidgets('Video Settings opens downloads in the existing Videos tab', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1280, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final reduced = ValueNotifier(true);
+    addTearDown(reduced.dispose);
+    await _pumpAudioScreen(tester, reduced, screen: const MainScreen());
+    final main = tester.element(find.byType(MainScreen));
+    final navigation = AppNavigationScope.of(main);
+    final labels = S.of(main);
+    final search = find.byKey(const ValueKey('library-page-search'));
+    final settings = find.byIcon(Icons.settings_outlined);
+
+    await tester.tap(find.byIcon(Icons.video_library_outlined));
+    await tester.pumpAndSettle();
+    final video = tester.state(find.byType(VideoScreen));
+    final stack = navigation.tabNavigator(appVideoTabIndex)!;
+    await tester.tap(search);
+    await tester.pumpAndSettle();
+    expect(find.byType(VideoSearchScreen), findsOneWidget);
+    expect(stack.canPop(), isTrue);
+    unawaited(
+      stack.push<void>(
+        MaterialPageRoute(
+          builder: (_) => const Scaffold(body: Text('Video detail')),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Video detail'), findsOneWidget);
+    final menu = find.byKey(const ValueKey('library-menu-button'));
+    expect(tester.widget<IconButton>(menu).onPressed, isNull);
+    expect(tester.widget<IconButton>(search).onPressed, isNull);
+
+    await tester.tap(settings);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(labels.videoSettings));
+    await tester.pumpAndSettle();
+    final videoSettings = tester.state(find.byType(VideoSettingsScreen));
+    final downloads = find.text(labels.videoDownloads);
+    await tester.ensureVisible(downloads);
+    await tester.pumpAndSettle();
+    await tester.tap(downloads);
+    await tester.pumpAndSettle();
+    expect(navigation.selectedIndex, appVideoTabIndex);
+    expect(tester.state(find.byType(VideoScreen)), same(video));
+    expect(find.byType(VideoDownloadsScreen), findsOneWidget);
+    expect(stack.canPop(), isFalse);
+    expect(find.byType(BackButton), findsNothing);
+    expect(find.byKey(const ValueKey('library-page-header')), findsNothing);
+    await tester.tap(search);
+    await tester.pumpAndSettle();
+    expect(
+      tester
+          .widget<VideoSearchScreen>(find.byType(VideoSearchScreen))
+          .historyContext
+          .entryScope,
+      'downloads',
+    );
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(find.byType(VideoDownloadsScreen), findsOneWidget);
+    await tester.tap(menu);
+    await tester.pumpAndSettle();
+    final drawer = find.byKey(const ValueKey('library-drawer'));
+    expect(drawer, findsOneWidget);
+    await tester.tap(settings);
+    await tester.pumpAndSettle();
+    expect(tester.state(find.byType(VideoSettingsScreen)), same(videoSettings));
+    expect(tester.widget<IconButton>(search).onPressed, isNull);
+    await tester.tap(downloads);
+    await tester.pumpAndSettle();
+    expect(find.byType(VideoDownloadsScreen), findsOneWidget);
+    expect(drawer, findsNothing);
+    expect(stack.canPop(), isFalse);
+  });
 
   testWidgets('Comic and Video tabs preserve their route state', (
     tester,

@@ -1,12 +1,14 @@
 import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:just_audio/just_audio.dart';
 
 import 'package:iroru/src/models/history_record.dart';
 import 'package:iroru/src/models/audio_track.dart';
 import 'package:iroru/src/models/work.dart';
 import 'package:iroru/src/services/playback_history_service.dart';
 import 'package:iroru/src/services/playback_history_store.dart';
+import 'package:iroru/src/services/audio_player_service.dart';
 
 // --- Test Helpers ---
 
@@ -37,6 +39,8 @@ AudioTrack _makeTrack(int workId, {String id = 'track-1'}) {
     workId: workId,
   );
 }
+
+final _existingPlayedAt = DateTime.utc(2024, 1, 1);
 
 class _FakePlaybackHistoryStore implements PlaybackHistoryStore {
   final Map<int, HistoryRecord> records = {};
@@ -71,6 +75,66 @@ class _ControlledPlaybackHistoryStore implements PlaybackHistoryStore {
   @override
   Future<HistoryRecord?> getByWorkId(int workId) async {
     return records[workId];
+  }
+}
+
+class _FakeAudioPlayerService extends Fake implements AudioPlayerService {
+  final _tracks = StreamController<AudioTrack?>.broadcast(sync: true);
+  final _states = StreamController<PlayerState>.broadcast(sync: true);
+
+  AudioTrack? _currentTrack;
+  Duration _position = Duration.zero;
+  PlayerState _playerState = PlayerState(false, ProcessingState.ready);
+
+  @override
+  AudioTrack? get currentTrack => _currentTrack;
+
+  @override
+  int get currentIndex => 0;
+
+  @override
+  List<AudioTrack> get queue =>
+      _currentTrack == null ? const [] : [_currentTrack!];
+
+  @override
+  Duration get position => _position;
+
+  void setPosition(Duration position) => _position = position;
+
+  @override
+  bool isTrackLoading = false;
+
+  @override
+  bool get playing => _playerState.playing;
+
+  @override
+  PlayerState get playerState => _playerState;
+
+  @override
+  Stream<AudioTrack?> get currentTrackStream => _tracks.stream;
+
+  @override
+  Stream<PlayerState> get playerStateStream => _states.stream;
+
+  void emitTrack(AudioTrack track, {Duration position = Duration.zero}) {
+    _currentTrack = track;
+    _position = position;
+    _tracks.add(track);
+  }
+
+  void emitPlayerState({
+    required bool playing,
+    required ProcessingState processingState,
+    required Duration position,
+  }) {
+    _position = position;
+    _playerState = PlayerState(playing, processingState);
+    _states.add(_playerState);
+  }
+
+  Future<void> close() async {
+    await _tracks.close();
+    await _states.close();
   }
 }
 
@@ -147,6 +211,7 @@ void main() {
           work: work,
           track: track,
           positionMs: 1000,
+          lastPlayedTime: _existingPlayedAt,
         );
 
         await service.onSeekCommitted(const Duration(milliseconds: 30000));
@@ -165,6 +230,7 @@ void main() {
           work: work,
           track: track,
           positionMs: 0,
+          lastPlayedTime: _existingPlayedAt,
         );
 
         await service.onSeekCommitted(const Duration(milliseconds: 15000));
@@ -185,6 +251,7 @@ void main() {
           work: work,
           track: track,
           positionMs: 0,
+          lastPlayedTime: _existingPlayedAt,
         );
 
         final events = <int?>[];
@@ -210,6 +277,7 @@ void main() {
           work: work,
           track: track,
           positionMs: 0,
+          lastPlayedTime: _existingPlayedAt,
         );
 
         await service.onSeekCommitted(const Duration(milliseconds: 5000));
@@ -234,6 +302,7 @@ void main() {
           work: work,
           track: track,
           positionMs: 30000,
+          lastPlayedTime: _existingPlayedAt,
         );
 
         await service.onSeekCommitted(const Duration(milliseconds: 5000));
@@ -252,6 +321,7 @@ void main() {
           workId: 602,
           work: work,
           track: track,
+          lastPlayedTime: _existingPlayedAt,
         );
 
         final first = service.onSeekCommitted(
@@ -334,6 +404,7 @@ void main() {
         work: work,
         track: track,
         positionMs: 0,
+        lastPlayedTime: _existingPlayedAt,
       );
 
       // User seeks to 45s
@@ -358,6 +429,7 @@ void main() {
         work: work1,
         track: track1,
         positionMs: 0,
+        lastPlayedTime: _existingPlayedAt,
       );
 
       // Seek to 60s on track 1
@@ -395,6 +467,279 @@ void main() {
       await service.flushNow(reason: FlushReason.appBackground);
       expect(service.dirty, false);
     });
+  });
+
+  group('Regression: last actual playback time', () {
+    late PlaybackHistoryService service;
+    late _FakePlaybackHistoryStore store;
+    late _FakeAudioPlayerService player;
+    late DateTime now;
+
+    setUp(() {
+      now = DateTime.utc(2024, 1, 1, 20);
+      store = _FakePlaybackHistoryStore();
+      player = _FakeAudioPlayerService();
+      PlaybackHistoryService.resetForTest(store: store, now: () => now);
+      service = PlaybackHistoryService.instance;
+      service.onFetchWork = (workId) async => _makeWork(workId);
+      service.attachPlayer(player);
+    });
+
+    tearDown(() async {
+      PlaybackHistoryService.resetForTest();
+      await player.close();
+    });
+
+    test(
+      'a paused seek on an unplayed track does not create history',
+      () async {
+        final track = _makeTrack(950);
+        player.emitTrack(track);
+        await service.flushNow();
+
+        await service.onSeekCommitted(const Duration(seconds: 20));
+        expect(store.records, isEmpty);
+
+        now = DateTime.utc(2024, 1, 1, 21);
+        player.emitPlayerState(
+          playing: false,
+          processingState: ProcessingState.ready,
+          position: const Duration(seconds: 20),
+        );
+        await service.flushNow();
+
+        expect(store.records, isEmpty);
+      },
+    );
+
+    test('local work details complete an offline play after pause', () async {
+      final work = _makeWork(958);
+      final track = _makeTrack(work.id);
+      service.onFetchWork = null;
+      player.emitTrack(track);
+      player.emitPlayerState(
+        playing: true,
+        processingState: ProcessingState.ready,
+        position: Duration.zero,
+      );
+      now = now.add(const Duration(minutes: 15));
+      final playedAt = now;
+      player.emitPlayerState(
+        playing: false,
+        processingState: ProcessingState.ready,
+        position: const Duration(minutes: 15),
+      );
+      now = now.add(const Duration(minutes: 45));
+      expect(await service.updateCurrentWork(work), isTrue);
+      final saved = store.records[work.id]!;
+      expect(saved.lastPlayedTime, playedAt);
+      expect(saved.lastTrack, track);
+      expect(saved.lastPositionMs, const Duration(minutes: 15).inMilliseconds);
+    });
+
+    test(
+      'pause time survives later seek, stop, and background flush',
+      () async {
+        final work = _makeWork(951);
+        final track = _makeTrack(951);
+        final previousTime = DateTime.utc(2024, 1, 1, 19);
+        store.records[work.id] = HistoryRecord(
+          work: work,
+          lastPlayedTime: previousTime,
+          lastTrack: track,
+        );
+        player.emitTrack(track);
+        await service.flushNow();
+
+        player.emitPlayerState(
+          playing: true,
+          processingState: ProcessingState.ready,
+          position: Duration.zero,
+        );
+        await service.flushNow();
+        expect(store.records[work.id]?.lastPlayedTime, now);
+
+        now = DateTime.utc(2024, 1, 1, 20, 15);
+        player.emitPlayerState(
+          playing: false,
+          processingState: ProcessingState.ready,
+          position: const Duration(minutes: 15),
+        );
+        now = DateTime.utc(2024, 1, 1, 21);
+        await service.flushNow();
+        expect(
+          store.records[work.id]?.lastPlayedTime,
+          DateTime.utc(2024, 1, 1, 20, 15),
+        );
+
+        await service.onStopped();
+        player.setPosition(const Duration(minutes: 20));
+        await service.onSeekCommitted(const Duration(minutes: 20));
+        await service.flushNow();
+        expect(
+          store.records[work.id]?.lastPlayedTime,
+          DateTime.utc(2024, 1, 1, 20, 15),
+        );
+        expect(
+          store.records[work.id]?.lastPositionMs,
+          const Duration(minutes: 20).inMilliseconds,
+        );
+
+        now = DateTime.utc(2024, 1, 1, 22);
+        player.emitPlayerState(
+          playing: true,
+          processingState: ProcessingState.ready,
+          position: const Duration(minutes: 20),
+        );
+        await service.flushNow();
+        expect(store.records[work.id]?.lastPlayedTime, now);
+
+        now = DateTime.utc(2024, 1, 1, 22, 15);
+        player.emitPlayerState(
+          playing: false,
+          processingState: ProcessingState.ready,
+          position: const Duration(minutes: 35),
+        );
+        now = DateTime.utc(2024, 1, 1, 23);
+        await service.flushNow();
+        expect(
+          store.records[work.id]?.lastPlayedTime,
+          DateTime.utc(2024, 1, 1, 22, 15),
+        );
+        expect(
+          store.records[work.id]?.lastPositionMs,
+          const Duration(minutes: 35).inMilliseconds,
+        );
+      },
+    );
+
+    test('buffering and completion stop the playback clock', () async {
+      for (final state in [
+        ProcessingState.buffering,
+        ProcessingState.completed,
+      ]) {
+        final track = _makeTrack(954, id: state.name);
+        player.emitTrack(track);
+        player.emitPlayerState(
+          playing: true,
+          processingState: ProcessingState.ready,
+          position: Duration.zero,
+        );
+        now = now.add(const Duration(minutes: 15));
+        final playedAt = now;
+        player.emitPlayerState(
+          playing: true,
+          processingState: state,
+          position: const Duration(minutes: 15),
+        );
+        now = now.add(const Duration(minutes: 45));
+        await service.flushNow();
+        player.emitPlayerState(
+          playing: false,
+          processingState: state,
+          position: const Duration(minutes: 15),
+        );
+        await service.onPaused();
+        expect(store.records[954]?.lastPlayedTime, playedAt);
+      }
+    });
+
+    test('stopping after a paused skip saves only the new position', () async {
+      final work = _makeWork(955);
+      final track = _makeTrack(work.id);
+      store.records[work.id] = HistoryRecord(
+        work: work,
+        lastPlayedTime: _existingPlayedAt,
+        lastTrack: track,
+      );
+      player.emitTrack(track);
+      player.setPosition(const Duration(seconds: 10));
+      await service.onStopped();
+
+      expect(store.records[work.id]?.lastPositionMs, 10000);
+      expect(store.records[work.id]?.lastPlayedTime, _existingPlayedAt);
+    });
+
+    test(
+      'a queued background save keeps its original track position',
+      () async {
+        final first = _makeTrack(956, id: 'a');
+        final next = _makeTrack(957, id: 'b');
+        player.emitTrack(first);
+        player.emitPlayerState(
+          playing: true,
+          processingState: ProcessingState.ready,
+          position: Duration.zero,
+        );
+        player.emitPlayerState(
+          playing: false,
+          processingState: ProcessingState.ready,
+          position: const Duration(seconds: 15),
+        );
+        final saving = service.flushNow();
+        player.emitTrack(next, position: const Duration(seconds: 55));
+        await saving;
+        await service.flushNow();
+
+        expect(store.records[first.workId]?.lastPositionMs, 15000);
+        expect(store.records[next.workId], isNull);
+      },
+    );
+
+    test('loading the next audio does not reset the previous work', () async {
+      player.emitTrack(_makeTrack(959, id: 'a'));
+      player.emitPlayerState(
+        playing: true,
+        processingState: ProcessingState.ready,
+        position: Duration.zero,
+      );
+      now = now.add(const Duration(minutes: 15));
+      final playedAt = now;
+      player.isTrackLoading = true;
+      player.emitPlayerState(
+        playing: false,
+        processingState: ProcessingState.ready,
+        position: const Duration(minutes: 15),
+      );
+      now = now.add(const Duration(minutes: 1));
+      player.emitPlayerState(
+        playing: false,
+        processingState: ProcessingState.loading,
+        position: Duration.zero,
+      );
+      await service.flushNow();
+      player.emitTrack(_makeTrack(960, id: 'b'));
+      player.isTrackLoading = false;
+      await service.flushNow();
+
+      expect(store.records[959]?.lastPlayedTime, playedAt);
+      expect(store.records[959]?.lastPositionMs, 900000);
+      expect(store.records[960], isNull);
+    });
+
+    test(
+      'paused restored track does not create history on track change',
+      () async {
+        final oldWork = _makeWork(952);
+        final oldTrack = _makeTrack(952, id: 'old-track');
+        final newTrack = _makeTrack(953, id: 'new-track');
+        final previousTime = DateTime.utc(2024, 1, 1, 19);
+        store.records[oldWork.id] = HistoryRecord(
+          work: oldWork,
+          lastPlayedTime: previousTime,
+          lastTrack: oldTrack,
+          lastPositionMs: 10000,
+        );
+
+        player.emitTrack(oldTrack, position: const Duration(seconds: 10));
+        await service.flushNow();
+        player.emitTrack(newTrack);
+        await service.flushNow();
+
+        expect(store.records[oldWork.id]?.lastPlayedTime, previousTime);
+        expect(store.records.containsKey(newTrack.workId), isFalse);
+      },
+    );
   });
 
   group('FlushReason enum', () {

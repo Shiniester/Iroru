@@ -15,6 +15,7 @@ class WorkStatsSection extends StatelessWidget {
     this.showDuration = true,
     this.showSales = true,
     this.showReleaseDate = true,
+    this.sourceMenu,
     this.onShowRatingDetails,
     this.onShowProgress,
   });
@@ -26,6 +27,7 @@ class WorkStatsSection extends StatelessWidget {
   final bool showDuration;
   final bool showSales;
   final bool showReleaseDate;
+  final Widget? sourceMenu;
   final VoidCallback? onShowRatingDetails;
   final VoidCallback? onShowProgress;
 
@@ -39,6 +41,7 @@ class WorkStatsSection extends StatelessWidget {
       runSpacing: 8,
       crossAxisAlignment: WrapCrossAlignment.center,
       children: [
+        if (sourceMenu != null) sourceMenu!,
         if (showRating) _buildRating(context),
         if (currentRating != null) _buildCurrentRating(context),
         if (showPrice && work.price != null) _buildPrice(context),

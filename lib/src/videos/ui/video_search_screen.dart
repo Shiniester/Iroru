@@ -86,8 +86,8 @@ class VideoSearchScreen extends ConsumerStatefulWidget {
   const VideoSearchScreen({
     super.key,
     required this.title,
-    required this.search,
-    required this.browsePage,
+    required VideoSearchLoader this.search,
+    required Future<VideoCatalogPage> Function(String url) this.browsePage,
     this.onOpenVideo,
     this.canOpenVideo,
     this.itemBuilder,
@@ -106,11 +106,32 @@ class VideoSearchScreen extends ConsumerStatefulWidget {
       entryScope: 'source-directory',
       source: 'missav',
     ),
-  });
+  }) : localResultsBuilder = null;
+
+  const VideoSearchScreen.local({
+    super.key,
+    required this.title,
+    required Widget Function(String query) this.localResultsBuilder,
+    required this.historyContext,
+  }) : search = null,
+       browsePage = null,
+       onOpenVideo = null,
+       canOpenVideo = null,
+       itemBuilder = null,
+       initialQuery = null,
+       initialFilters = const [],
+       loadFilters = null,
+       searchFilterKinds = const [],
+       verifyAccess = null,
+       accountClient = null,
+       jableAccount = null,
+       onOpenAccount = null,
+       isSourceCurrent = null,
+       sourceKey = 'local';
 
   final String title;
-  final VideoSearchLoader search;
-  final Future<VideoCatalogPage> Function(String url) browsePage;
+  final VideoSearchLoader? search;
+  final Future<VideoCatalogPage> Function(String url)? browsePage;
   final void Function(BuildContext context, VideoItem video)? onOpenVideo;
   final bool Function(VideoItem video)? canOpenVideo;
   final VideoSearchResultItemBuilder? itemBuilder;
@@ -125,6 +146,7 @@ class VideoSearchScreen extends ConsumerStatefulWidget {
   final bool Function()? isSourceCurrent;
   final String sourceKey;
   final UnifiedSearchHistoryContext historyContext;
+  final Widget Function(String query)? localResultsBuilder;
 
   @override
   ConsumerState<VideoSearchScreen> createState() => _VideoSearchScreenState();
@@ -618,6 +640,10 @@ class _VideoSearchScreenState extends ConsumerState<VideoSearchScreen> {
     } else if (updateHistory) {
       unawaited(_historySession.update(_historyContext, historyPayload));
     }
+    if (widget.localResultsBuilder != null) {
+      setState(() => _showHistory = false);
+      return;
+    }
     setState(() {
       _loading = true;
       _error = null;
@@ -627,7 +653,7 @@ class _VideoSearchScreenState extends ConsumerState<VideoSearchScreen> {
     });
     if (_scrollController.hasClients) _scrollController.jumpTo(0);
     try {
-      final results = await widget.search(
+      final results = await widget.search!(
         query,
         filtersSnapshot,
         () => mounted && request == _request,
@@ -1495,7 +1521,7 @@ class _VideoSearchScreenState extends ConsumerState<VideoSearchScreen> {
       _updateFailedShowingPrevious = false;
     });
     try {
-      final nextPage = await widget.browsePage(url);
+      final nextPage = await widget.browsePage!(url);
       if (!mounted || request != _request) return;
       setState(() {
         _results = VideoSearchResults.catalog(nextPage);
@@ -1944,6 +1970,9 @@ class _VideoSearchScreenState extends ConsumerState<VideoSearchScreen> {
             Expanded(
               child: _showHistory
                   ? _history(history)
+                  : widget.localResultsBuilder != null &&
+                        _submittedSearch != null
+                  ? widget.localResultsBuilder!(_submittedSearch!.query)
                   : _results != null
                   ? _resultsView(_results!, layout)
                   : _loading

@@ -1,15 +1,131 @@
+import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:iroru/src/services/local_history_database.dart';
 import 'package:iroru/src/videos/video_library.dart';
 import 'package:iroru/src/videos/video_models.dart';
+import 'package:iroru/src/videos/video_source_client.dart';
 import 'package:iroru/src/videos/ui/video_details_screen.dart';
 
 import 'local_history_database_fake.dart';
 
+class _Catalog extends Fake implements VideoSourceClient {
+  @override
+  String get sourceKey => 'jable';
+
+  final queries = <String>[];
+  final pages = <String>[];
+  bool initialized = false;
+
+  @override
+  Future<void> initialize() async => initialized = true;
+
+  @override
+  Future<VideoCatalogPage> search(String query) async {
+    expect(initialized, isTrue);
+    queries.add(query);
+    return const VideoCatalogPage(
+      title: 'Results',
+      url: 'first',
+      videos: [
+        VideoItem(id: 'abc-123', title: 'Different source', pageUrl: ''),
+        VideoItem(
+          sourceKey: 'jable',
+          id: 'abc-1234',
+          title: 'Different number',
+          pageUrl: '',
+        ),
+      ],
+      nextUrl: 'second',
+    );
+  }
+
+  @override
+  Future<VideoCatalogPage> browse(
+    String url, {
+    CancelToken? cancelToken,
+    void Function(VideoCatalogPage)? onParsed,
+  }) async {
+    pages.add(url);
+    return const VideoCatalogPage(
+      title: 'Results',
+      url: 'second',
+      videos: [
+        VideoItem(
+          sourceKey: 'jable',
+          id: 'entry',
+          title: 'ABC_123 Subtitle',
+          pageUrl: 'https://jable.tv/videos/entry/',
+        ),
+      ],
+      nextUrl: 'second',
+    );
+  }
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  test('local stars use catalog numbers and preserve source storage keys', () {
+    VideoItem video(String id, {String title = '', String source = 'missav'}) =>
+        VideoItem(id: id, sourceKey: source, title: title, pageUrl: '');
+    final missav = video('abc-123-uncensored-leak');
+    final jable = video('entry', source: 'jable', title: 'ABC_123 Title');
+    expect(missav.localFavoriteId, jable.localFavoriteId);
+    expect(missav.localFavoriteId, video('abc123').localFavoriteId);
+    expect(missav.storageKey, 'abc-123-uncensored-leak');
+    expect(jable.storageKey, 'jable:entry');
+    for (final other in ['xyz-123', 'abc-0123', 'abc-123-2', 'abc-1234']) {
+      expect(video(other).localFavoriteId, isNot(jable.localFavoriteId));
+    }
+    expect(
+      video('010123_001').localFavoriteId,
+      isNot(video('010123-001', source: 'jable').localFavoriteId),
+    );
+    expect(video('entry').localFavoriteId, 'entry');
+    expect(video('entry', source: 'jable').localFavoriteId, 'jable:entry');
+  });
+
+  test(
+    'source lookup requires the exact number on the target catalog',
+    () async {
+      final catalog = _Catalog();
+      const video = VideoItem(
+        id: 'abc-123-chinese-subtitle',
+        title: '',
+        pageUrl: '',
+      );
+      final match = await catalog.findVideoByCatalogNumber(video);
+      expect(catalog.queries, ['ABC-123']);
+      expect(catalog.pages, ['second']);
+      expect(match?.id, 'entry');
+      expect(match?.sourceKey, 'jable');
+      expect(match?.pageUrl, 'https://jable.tv/videos/entry/');
+    },
+  );
+
+  test(
+    'source lookup skips missing numbers and stops on repeats or exit',
+    () async {
+      final catalog = _Catalog();
+      const unknown = VideoItem(id: 'entry', title: '', pageUrl: '');
+      const absent = VideoItem(id: 'abc-999', title: '', pageUrl: '');
+      expect(await catalog.findVideoByCatalogNumber(unknown), isNull);
+      expect(catalog.initialized, isFalse);
+      expect(await catalog.findVideoByCatalogNumber(absent), isNull);
+      expect(catalog.pages, ['second']);
+      expect(
+        await catalog.findVideoByCatalogNumber(
+          absent,
+          isCurrent: () => catalog.queries.length < 2,
+        ),
+        isNull,
+      );
+      expect(catalog.queries, ['ABC-999', 'ABC-999']);
+      expect(catalog.pages, ['second']);
+    },
+  );
 
   test(
     'old video JSON defaults to MissAV and keeps its existing storage key',

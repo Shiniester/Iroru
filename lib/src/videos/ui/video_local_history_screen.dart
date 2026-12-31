@@ -9,6 +9,8 @@ import '../../../l10n/app_localizations.dart';
 import '../../models/download_task.dart';
 import '../../providers/auth_provider.dart';
 import '../../providers/download_provider.dart';
+import '../../providers/local_favorites_provider.dart';
+import '../../providers/unified_search_history_provider.dart';
 import '../../providers/works_provider.dart';
 import '../../services/download_file_path_service.dart';
 import '../../services/download_service.dart';
@@ -21,9 +23,12 @@ import '../../utils/snackbar_util.dart';
 import '../../utils/string_utils.dart';
 import '../../widgets/app_bottom_dock_transition.dart';
 import '../../widgets/app_navigation_scope.dart';
+import '../../widgets/async_state_view.dart';
 import '../../widgets/global_audio_player_wrapper.dart';
+import '../../widgets/local_favorite_button.dart';
 import '../../widgets/local_history_card.dart';
 import '../../widgets/privacy_blur_cover.dart';
+import '../local_video_folder.dart';
 import '../video_browse_preferences.dart';
 import '../video_download_task.dart';
 import '../video_downloads.dart';
@@ -33,6 +38,7 @@ import '../video_providers.dart';
 import 'video_collection_view.dart';
 import 'video_details_screen.dart';
 import 'file_video_playback_screen.dart';
+import 'video_search_screen.dart';
 
 typedef _ExternalHistoryVideo = ({
   VideoItem video,
@@ -50,7 +56,39 @@ typedef _WorkHistoryVideo = ({
 });
 
 class VideoLocalHistoryScreen extends ConsumerStatefulWidget {
-  const VideoLocalHistoryScreen({super.key});
+  const VideoLocalHistoryScreen({super.key})
+    : _showFavorites = false,
+      _query = null;
+
+  const VideoLocalHistoryScreen.favorites({super.key})
+    : _showFavorites = true,
+      _query = null;
+
+  const VideoLocalHistoryScreen._results(this._showFavorites, this._query);
+
+  final bool _showFavorites;
+  final String? _query;
+
+  static Future<void> openSearch(
+    BuildContext context, {
+    required bool favorites,
+  }) => pushBottomDockRoute(
+    context,
+    builder: (context) => GlobalAudioPlayerWrapper(
+      child: VideoSearchScreen.local(
+        title: favorites
+            ? S.of(context).localFavorites
+            : S.of(context).localHistory,
+        historyContext: UnifiedSearchHistoryContext(
+          contentType: 'video',
+          entryScope: favorites ? 'local-favorites' : 'local-history',
+          source: 'local',
+        ),
+        localResultsBuilder: (query) =>
+            VideoLocalHistoryScreen._results(favorites, query),
+      ),
+    ),
+  );
 
   @override
   ConsumerState<VideoLocalHistoryScreen> createState() =>
@@ -73,7 +111,7 @@ class _VideoLocalHistoryScreenState
   }
 
   Future<void> _initialize() async {
-    await _library.initialize();
+    if (!widget._showFavorites) await _library.initialize();
     await _downloads.initialize().catchError((Object _) {});
   }
 
@@ -87,56 +125,95 @@ class _VideoLocalHistoryScreenState
   Widget build(BuildContext context) {
     final s = S.of(context);
     final layoutType = ref.watch(videoBrowseLayoutProvider);
-    ref.watch(videoLibraryProvider);
-    return GlobalAudioPlayerWrapper(
-      child: Scaffold(
-        appBar: AppBar(title: Text(s.localHistory)),
-        body: FutureBuilder<void>(
-          future: _initialization,
-          builder: (context, snapshot) {
-            if (snapshot.connectionState != ConnectionState.done) {
-              return const Center(child: CircularProgressIndicator());
-            }
-            if (snapshot.hasError) {
-              return Center(child: Text(s.videoLoadFailed));
-            }
-            final entries = _library.historyEntries;
-            return VideoCollectionView<LocalHistoryEntry>(
-              items: entries,
-              layoutType: layoutType,
-              itemId: (entry) => entry.id,
-              itemBuilder: (context, entry, _) =>
-                  _historyCard(entry, layoutType),
-              controller: _scrollController,
-              pageStorageKey: const PageStorageKey<String>(
-                'video-local-history',
-              ),
-              emptyBuilder: (_) => Center(
-                child: Padding(
-                  padding: const EdgeInsets.all(24),
-                  child: Text(s.noLocalHistory, textAlign: TextAlign.center),
+    final favorites = widget._showFavorites
+        ? ref.watch(localFavoritesProvider(LocalFavoriteType.video))
+        : null;
+    if (!widget._showFavorites) ref.watch(videoLibraryProvider);
+    return FutureBuilder<void>(
+      future: _initialization,
+      builder: (context, snapshot) {
+        if (snapshot.connectionState != ConnectionState.done) {
+          return const Center(child: CircularProgressIndicator());
+        }
+        if (snapshot.hasError) {
+          return Center(child: Text(s.videoLoadFailed));
+        }
+        if (favorites != null) {
+          return favorites.when(
+            loading: () => const Center(child: CircularProgressIndicator()),
+            error: (_, _) => ScrollableStateView(
+              child: AsyncStateView(
+                icon: const Icon(Icons.error_outline),
+                title: Text(
+                  s.localFavoritesLoadFailed,
+                  textAlign: TextAlign.center,
+                ),
+                action: FilledButton(
+                  onPressed: () => ref.invalidate(
+                    localFavoritesProvider(LocalFavoriteType.video),
+                  ),
+                  child: Text(s.retry),
                 ),
               ),
-            );
-          },
+            ),
+            data: (items) => _collection(items, layoutType),
+          );
+        }
+        return _collection(_library.historyEntries, layoutType);
+      },
+    );
+  }
+
+  Widget _collection(List<LocalMediaItem> items, LayoutType layoutType) {
+    final s = S.of(context);
+    final favorites = widget._showFavorites;
+    final query = widget._query?.toLowerCase();
+    final collection = favorites
+        ? 'video-local-favorites'
+        : 'video-local-history';
+    return VideoCollectionView<LocalMediaItem>(
+      items: query == null ? items : _searchItems(items, query),
+      layoutType: layoutType,
+      itemId: (entry) => entry.id,
+      itemBuilder: (context, entry, _) => _historyCard(entry, layoutType),
+      controller: _scrollController,
+      pageStorageKey: PageStorageKey<String>(
+        query == null ? collection : '$collection-search-$query',
+      ),
+      emptyBuilder: (_) => Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Text(
+            query != null
+                ? s.noResults
+                : favorites
+                ? s.noLocalFavorites
+                : s.noLocalHistory,
+            textAlign: TextAlign.center,
+          ),
         ),
       ),
     );
   }
 
-  Widget _historyCard(LocalHistoryEntry entry, LayoutType layoutType) {
+  Widget _historyCard(LocalMediaItem entry, LayoutType layoutType) {
     final s = S.of(context);
     final sourceKey = _sourceKey(entry);
     final durationMs = _durationMs(entry);
-    final positionMs = entry.position < 0 ? 0 : entry.position;
+    final historyPosition = entry is LocalHistoryEntry ? entry.position : 0;
+    final positionMs = historyPosition < 0 ? 0 : historyPosition;
     final position = formatDuration(Duration(milliseconds: positionMs));
     final progressText = durationMs != null && durationMs > 0
         ? '$position / ${formatDuration(Duration(milliseconds: durationMs))}'
         : position;
-    final video = sourceKey == 'work' ? null : _displayVideo(entry, sourceKey);
+    final video = sourceKey == 'work' || sourceKey == 'local-file'
+        ? null
+        : _displayVideo(entry, sourceKey);
 
     return LocalHistoryCard(
-      key: ValueKey('video-local-history-${entry.id}'),
+      key: ValueKey(
+        '${widget._showFavorites ? 'video-local-favorite' : 'video-local-history'}-${entry.id}',
+      ),
       layoutType: layoutType,
       title: _title(entry),
       sourceLabel: _sourceLabel(sourceKey, s),
@@ -149,24 +226,64 @@ class _VideoLocalHistoryScreenState
             )
           : VideoCover(video: video),
       onOpen: () => unawaited(_open(entry, resume: false)),
-      onResume: () => unawaited(_open(entry, resume: true)),
-      resumeLabel: s.resume,
-      onRemove: () => unawaited(_confirmRemove(entry)),
-      progressText: progressText,
-      progressValue: durationMs != null && durationMs > 0
+      onResume: widget._showFavorites
+          ? null
+          : () => unawaited(_open(entry, resume: true)),
+      resumeLabel: widget._showFavorites ? null : s.resume,
+      onRemove: widget._showFavorites
+          ? null
+          : () => unawaited(_confirmRemove(entry)),
+      coverAction: widget._showFavorites
+          ? LocalFavoriteButton(
+              type: LocalFavoriteType.video,
+              item: entry,
+              inCollection: true,
+            )
+          : null,
+      historyTime: entry is LocalHistoryEntry ? entry.updatedAt : null,
+      progressText: widget._showFavorites ? null : progressText,
+      progressValue:
+          !widget._showFavorites && durationMs != null && durationMs > 0
           ? positionMs / durationMs
           : null,
     );
   }
 
-  Future<void> _open(LocalHistoryEntry entry, {required bool resume}) async {
+  Future<void> _open(LocalMediaItem entry, {required bool resume}) async {
+    final localFilePath = _localFilePath(entry);
+    if (localFilePath != null) {
+      final available = await canOpenLocalVideoFile(localFilePath);
+      if (!mounted) return;
+      if (!available) {
+        SnackBarUtil.showError(context, S.of(context).videoFileNotExist);
+        return;
+      }
+      await pushBottomDockRoute(
+        context,
+        builder: (_) => FileVideoPlaybackScreen.localFile(
+          fileName: _title(entry),
+          localPath: localFilePath,
+        ),
+      );
+      return;
+    }
+
     final workVideo = _workVideo(entry);
     if (workVideo != null) {
       await _openWorkVideo(workVideo);
       return;
     }
 
-    final external = _externalVideo(entry);
+    final alternate = entry.details['alternateVideo'];
+    final otherSource = alternate is Map<String, Object?>
+        ? _externalVideo(
+            LocalMediaItem(
+              id: alternate['storageKey'] as String,
+              details: alternate,
+            ),
+          )
+        : null;
+    final external = _externalVideo(entry) ?? otherSource;
     if (external == null) {
       if (mounted) {
         SnackBarUtil.showError(context, S.of(context).videoSourceUnavailable);
@@ -177,6 +294,7 @@ class _VideoLocalHistoryScreenState
       context,
       builder: (_) => VideoDetailsScreen(
         video: external.video,
+        alternateVideo: external == otherSource ? null : otherSource?.video,
         downloadedTask: external.downloadedTask,
         autoPlayVideo: resume,
       ),
@@ -357,7 +475,7 @@ class _VideoLocalHistoryScreenState
     }
   }
 
-  Future<void> _confirmRemove(LocalHistoryEntry entry) async {
+  Future<void> _confirmRemove(LocalMediaItem entry) async {
     final s = S.of(context);
     final confirmed = await showDialog<bool>(
       context: context,
@@ -384,7 +502,7 @@ class _VideoLocalHistoryScreenState
     }
   }
 
-  _ExternalHistoryVideo? _externalVideo(LocalHistoryEntry entry) {
+  _ExternalHistoryVideo? _externalVideo(LocalMediaItem entry) {
     final details = entry.details;
     final storedStorageKey = _string(details['storageKey']);
     final downloadedTask = _downloads.forVideo(
@@ -419,7 +537,7 @@ class _VideoLocalHistoryScreenState
     return (video: video, downloadedTask: downloadedTask);
   }
 
-  VideoItem _displayVideo(LocalHistoryEntry entry, String sourceKey) {
+  VideoItem _displayVideo(LocalMediaItem entry, String sourceKey) {
     final details = entry.details;
     final durationMs = _durationMs(entry);
     return VideoItem(
@@ -435,7 +553,7 @@ class _VideoLocalHistoryScreenState
     );
   }
 
-  _WorkHistoryVideo? _workVideo(LocalHistoryEntry entry) {
+  _WorkHistoryVideo? _workVideo(LocalMediaItem entry) {
     if (!entry.id.startsWith('work:')) return null;
     final parts = entry.id.split(':');
     if (parts.length != 4 || int.tryParse(parts[2]) == null) return null;
@@ -457,14 +575,14 @@ class _VideoLocalHistoryScreenState
   }
 
   String _sourceKey(
-    LocalHistoryEntry entry, {
+    LocalMediaItem entry, {
     VideoDownloadTask? downloadedTask,
   }) =>
       _string(entry.details['sourceKey']) ??
       downloadedTask?.video.sourceKey ??
       (entry.id.startsWith('work:') ? 'work' : 'missav');
 
-  String? _videoId(LocalHistoryEntry entry, String sourceKey) {
+  String? _videoId(LocalMediaItem entry, String sourceKey) {
     final detailId = _string(entry.details['videoId']);
     if (detailId != null && detailId.isNotEmpty) return detailId;
     final storageKey = _string(entry.details['storageKey']);
@@ -480,7 +598,7 @@ class _VideoLocalHistoryScreenState
         : entry.id;
   }
 
-  String _title(LocalHistoryEntry entry) {
+  String _title(LocalMediaItem entry) {
     for (final value in [
       _string(entry.details['title']),
       _string(entry.details['storageKey']),
@@ -493,15 +611,55 @@ class _VideoLocalHistoryScreenState
     return entry.id;
   }
 
+  List<LocalMediaItem> _searchItems(List<LocalMediaItem> items, String query) {
+    final catalogQuery = VideoItem.normalizeCatalogNumber(query);
+    bool matchesNumber(String? text) {
+      if (text == null) return false;
+      final number = VideoItem.catalogNumberFromText(text);
+      return number != null &&
+          (number.toLowerCase().contains(query) ||
+              VideoItem.normalizeCatalogNumber(number).contains(catalogQuery));
+    }
+
+    bool matchesDetails(Map<Object?, Object?> details) {
+      final title = _string(details['title']);
+      final path =
+          _string(details['fileName']) ?? _string(details['localPath']);
+      final fileName = path == null ? null : p.windows.basename(path);
+      return title?.toLowerCase().contains(query) == true ||
+          fileName?.toLowerCase().contains(query) == true ||
+          matchesNumber(title) ||
+          matchesNumber(fileName) ||
+          matchesNumber(_string(details['videoId'])) ||
+          matchesNumber(_string(details['catalogNumber']));
+    }
+
+    return items
+        .where((entry) {
+          final alternate = entry.details['alternateVideo'];
+          return matchesDetails(entry.details) ||
+              (alternate is Map && matchesDetails(alternate)) ||
+              (entry.id.startsWith('catalog:') &&
+                  matchesNumber(entry.id.substring('catalog:'.length)));
+        })
+        .toList(growable: false);
+  }
+
   String _sourceLabel(String sourceKey, S s) {
     if (sourceKey == 'work') return s.navMy;
+    if (sourceKey == 'local-file') return s.localVideos;
     for (final source in videoSourceOptions) {
       if (source.key == sourceKey) return source.name;
     }
     return sourceKey;
   }
 
-  int? _durationMs(LocalHistoryEntry entry) =>
+  String? _localFilePath(LocalMediaItem entry) =>
+      _sourceKey(entry) == 'local-file'
+      ? _string(entry.details['localPath'])
+      : null;
+
+  int? _durationMs(LocalMediaItem entry) =>
       _positiveInt(entry.details['durationMs']) ??
       switch (_positiveInt(entry.details['durationSeconds'])) {
         final seconds? => seconds * 1000,

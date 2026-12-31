@@ -319,6 +319,14 @@ class DownloadService implements DownloadTaskRepository {
     });
   }
 
+  Future<String?> getDownloadedCoverPath(int workId) async {
+    final metadata = await getWorkMetadata(workId);
+    if (metadata == null) return null;
+    final directory = await getWorkDirectory(workId, metadata: metadata);
+    final path = localCoverPathForMetadata(directory, metadata);
+    return path != null && await File(path).exists() ? path : null;
+  }
+
   String? localCoverPathForMetadata(
     Directory workDir,
     Map<String, dynamic>? metadata,

@@ -52,6 +52,75 @@ class Comic {
   String? get coverDate => _dateOnly(extra['sourceDate']);
 
   String get key => jsonEncode([source, id]);
+
+  static final _whitespace = RegExp(r'\s+');
+
+  String? get lookupTitle {
+    final value = title.trim().replaceAll(_whitespace, ' ');
+    // Some sources use the page ID as a placeholder until details load.
+    if (value.isEmpty || value == id) return null;
+    return value;
+  }
+
+  String? get favoriteTitle => lookupTitle?.toLowerCase();
+
+  String? get favoriteAuthorKey {
+    final names = authors
+        .map((name) => name.trim().replaceAll(_whitespace, ' ').toLowerCase())
+        .where((name) => name.isNotEmpty)
+        .toSet();
+    if (names.isEmpty) return null;
+    return jsonEncode(names.toList()..sort());
+  }
+
+  bool hasCompatibleAuthors(Comic other) {
+    final mine = favoriteAuthorKey;
+    final theirs = other.favoriteAuthorKey;
+    return mine == null || theirs == null || mine == theirs;
+  }
+
+  bool matchesFavorite(Comic other) =>
+      favoriteTitle != null &&
+      favoriteTitle == other.favoriteTitle &&
+      hasCompatibleAuthors(other);
+
+  Comic withFallbackAuthors(Comic other) {
+    if (favoriteAuthorKey != null || other.favoriteAuthorKey == null) {
+      return this;
+    }
+    return Comic.fromJson({
+      ...toJson(),
+      'extra': {...extra, 'authors': other.authors},
+    });
+  }
+
+  Comic withSourceAuthors(Iterable<Comic> sources) {
+    if (favoriteAuthorKey != null) return this;
+    final credited = sources
+        .where((page) => page.favoriteAuthorKey != null)
+        .firstOrNull;
+    return credited == null ? this : withFallbackAuthors(credited);
+  }
+
+  String get localFavoriteId {
+    final normalized = favoriteTitle;
+    if (normalized == null) return key;
+    final authorKey = favoriteAuthorKey;
+    return authorKey == null
+        ? 'title:$normalized'
+        : 'authors:$authorKey:$normalized';
+  }
+
+  Comic withoutSourceFavorite() {
+    if (!extra.containsKey('isFavorite') && !extra.containsKey('favoriteId')) {
+      return this;
+    }
+    final localExtra = {...extra}
+      ..remove('isFavorite')
+      ..remove('favoriteId');
+    return Comic.fromJson({...toJson(), 'extra': localExtra});
+  }
+
   Comic withChapters(List<ComicChapter> value) => Comic(
     source: source,
     id: id,

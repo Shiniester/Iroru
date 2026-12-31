@@ -48,6 +48,13 @@ class _TestComicSource extends ComicSource {
   bool get hasRemoteFavorites => supportsRemoteFavorites;
 
   @override
+  bool isLoggedIn = false;
+  int favoriteReads = 0;
+  List<Comic> onlineFavorites = const [
+    Comic(source: 'fixture', id: 'remote-favorite', title: 'Remote favorite'),
+  ];
+
+  @override
   Future<ComicResult> search(
     String query, {
     String? cursor,
@@ -58,9 +65,10 @@ class _TestComicSource extends ComicSource {
   Future<Comic> details(String id) async => throw UnimplementedError();
 
   @override
-  Future<ComicResult> favorites({String? cursor}) async => const ComicResult([
-    Comic(source: 'fixture', id: 'remote-favorite', title: 'Remote favorite'),
-  ]);
+  Future<ComicResult> favorites({String? cursor}) async {
+    favoriteReads++;
+    return ComicResult(onlineFavorites);
+  }
 
   @override
   Future<List<ComicPage>> pages(Comic comic, ComicChapter chapter) async =>
@@ -71,6 +79,11 @@ class _TestComicLibrary extends ComicLibrary {
   _TestComicLibrary({this.localFavorites = const []});
 
   final List<Comic> localFavorites;
+
+  void clearFavorites() {
+    localFavorites.clear();
+    notifyListeners();
+  }
 
   @override
   Future<List<Map<String, dynamic>>> loadTasks() async => const [];
@@ -92,6 +105,7 @@ Future<void> _pumpComicScreen(
   String? selectedSource,
   Set<String> disabledSources = const {},
   List<Comic> localFavorites = const [],
+  Widget home = const ComicScreen(),
 }) async {
   if (selectedSource != null) {
     await StorageService.setString('comic_selected_source', selectedSource);
@@ -128,7 +142,7 @@ Future<void> _pumpComicScreen(
           data: MediaQuery.of(context).copyWith(disableAnimations: true),
           child: child!,
         ),
-        home: const ComicScreen(),
+        home: home,
       ),
     ),
   );
@@ -221,6 +235,13 @@ void main() {
 
     await _openDrawer(tester);
     final online = await _drawerTile(tester, s.comicOnlineFavorites);
+    expect(
+      find.descendant(
+        of: online,
+        matching: find.byIcon(Icons.bookmark_outline),
+      ),
+      findsOneWidget,
+    );
     await tester.tap(online);
     await _pumpNavigation(tester);
     expect(StorageService.getBool('comic_online_favorites'), isTrue);
@@ -239,6 +260,10 @@ void main() {
     final selectedOnline = await _drawerTile(tester, s.comicOnlineFavorites);
     expect(tester.widget<ListTile>(selectedOnline).selected, isTrue);
     final local = await _drawerTile(tester, s.comicLocalFavorites);
+    expect(
+      find.descendant(of: local, matching: find.byIcon(Icons.star_outline)),
+      findsOneWidget,
+    );
     await tester.tap(local);
     await _pumpNavigation(tester);
     expect(StorageService.getBool('comic_online_favorites'), isFalse);
@@ -398,6 +423,64 @@ void main() {
       );
       expect(search.initialSource, 'fallback');
       expect(search.onlineFavorites, isTrue);
+    },
+  );
+
+  testWidgets('local favorite search follows local removals across sources', (
+    tester,
+  ) async {
+    final source = _TestComicSource()..isLoggedIn = true;
+    await _pumpComicScreen(
+      tester,
+      source: source,
+      otherSources: [_TestComicSource(key: 'other')],
+      localFavorites: [
+        const Comic(source: 'other', id: 'book', title: 'Other favorite'),
+      ],
+      home: const ComicSearchScreen(libraryTab: 1),
+    );
+    final otherFavorite = find.byWidgetPredicate(
+      (widget) =>
+          widget is ComicGrid &&
+          widget.comics.any(
+            (comic) => comic.source == 'other' && comic.id == 'book',
+          ),
+    );
+    await _pumpUntilFound(tester, otherFavorite);
+    final container = ProviderScope.containerOf(
+      tester.element(find.byType(ComicSearchScreen)),
+    );
+    (container.read(comicLibraryProvider) as _TestComicLibrary)
+        .clearFavorites();
+    await _pumpNavigation(tester);
+    expect(otherFavorite, findsNothing);
+    expect(source.favoriteReads, 0);
+  });
+
+  testWidgets(
+    'online favorite search drops removed comics and signed-out results',
+    (tester) async {
+      final source = _TestComicSource()..isLoggedIn = true;
+      await _pumpComicScreen(
+        tester,
+        source: source,
+        home: const ComicSearchScreen(libraryTab: 1, onlineFavorites: true),
+      );
+      await _pumpUntilFound(tester, find.text('Remote favorite'));
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(ComicSearchScreen)),
+      );
+      source.onlineFavorites = const [
+        Comic(source: 'fixture', id: 'other', title: 'New favorite'),
+      ];
+      container.read(comicRemoteFavoritesRevisionProvider.notifier).state++;
+      await _pumpUntilFound(tester, find.text('New favorite'));
+      expect(find.text('Remote favorite'), findsNothing);
+      source.isLoggedIn = false;
+      container.read(comicSettingsRevisionProvider.notifier).state++;
+      await _pumpNavigation(tester);
+      expect(find.text('New favorite'), findsNothing);
+      expect(source.favoriteReads, 2);
     },
   );
 }

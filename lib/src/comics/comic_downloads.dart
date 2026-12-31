@@ -35,7 +35,7 @@ class ComicDownloadTask {
   String? coverPath;
   String get id => jsonEncode([comic.source, comic.id, chapter.id]);
   Map<String, dynamic> toJson() => {
-    'comic': comic.toJson(),
+    'comic': comic.withoutSourceFavorite().toJson(),
     'chapter': chapter.toJson(),
     if (_relativeDirectory case final relative?)
       'relativeDirectory': relative
@@ -52,7 +52,7 @@ class ComicDownloadTask {
   factory ComicDownloadTask.fromJson(Map<String, dynamic> j) {
     final relativeDirectory = j['relativeDirectory'] as String?;
     return ComicDownloadTask(
-      comic: Comic.fromJson(j['comic']),
+      comic: Comic.fromJson(j['comic']).withoutSourceFavorite(),
       chapter: ComicChapter.fromJson(j['chapter']),
       directory: relativeDirectory ?? j['directory'],
       status: ComicDownloadStatus.values.byName(j['status']),
@@ -350,7 +350,7 @@ class ComicDownloads extends ChangeNotifier {
       }
     }
     return completed.values.map((group) {
-      final comic = group.last.comic;
+      final comic = group.last.comic.withoutSourceFavorite();
       final chapters = {
         for (final task in group) task.chapter.id: task.chapter,
       };

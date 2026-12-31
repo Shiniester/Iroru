@@ -7,6 +7,7 @@ import 'package:iroru/src/widgets/app_navigation_shell.dart';
 import 'package:iroru/src/widgets/library_content_transition.dart';
 import 'package:iroru/src/widgets/library_page_scaffold.dart';
 import 'package:iroru/src/widgets/metadata_search_chip.dart';
+import 'package:iroru/src/widgets/media_source_menu.dart';
 import 'package:iroru/src/widgets/sliver_tab_page_view.dart';
 import 'package:iroru/src/widgets/search_condition_chip.dart';
 import 'package:iroru/src/widgets/search_history_section.dart';
@@ -68,6 +69,14 @@ import 'package:iroru/src/widgets/cover_preview_dialog.dart';
 import 'package:iroru/src/utils/local_file_url.dart';
 import 'package:iroru/src/utils/chinese_script_converter.dart';
 
+Finder comicSourceFavoriteButton() => find.byWidgetPredicate(
+  (widget) =>
+      widget is Tooltip &&
+      (widget.message == 'Online favorites' ||
+          widget.message == 'Add to online favorites' ||
+          widget.message == 'Remove from online favorites'),
+);
+
 Finder readerPageValue(String value) => find.byWidgetPredicate(
   (widget) => widget is Semantics && widget.properties.value == value,
 );
@@ -88,10 +97,16 @@ const _comic = Comic(
   ],
 );
 
+Comic _withComicAuthors(Comic comic, List<String> authors) => Comic.fromJson({
+  ...comic.toJson(),
+  'extra': {...comic.extra, 'authors': authors},
+});
+
 class _Source extends ComicSource {
   _Source([this.sourceKey = 'fixture']) : super(ComicHttp(sourceKey));
   final String sourceKey;
   bool loggedIn = false, favoriteFails = false, remoteFavorites = true;
+  bool favoritesFail = false;
   bool commentsEnabled = false;
   int commentReads = 0;
   Object? commentsError;
@@ -109,6 +124,8 @@ class _Source extends ComicSource {
   Completer<Comic>? detailGate;
   Completer<List<ComicChapter>>? chapterGate;
   Comic? detailResult;
+  List<Comic>? searchResult;
+  Object? searchError;
   List<Comic>? favoritesResponse;
   Completer<void>? favoriteGate;
   bool detailFails = false, chaptersFail = false;
@@ -152,14 +169,18 @@ class _Source extends ComicSource {
   }) async {
     searches++;
     searchQueries.add(query);
+    if (searchError != null) throw searchError!;
     if (fail) throw const ComicSourceException('fixture error');
     final gate = searchGates.remove(searches);
     if (gate != null) return gate.future;
-    return ComicResult([
-      key == 'fixture'
-          ? _comic
-          : Comic(source: key, id: 'book', title: 'Other book'),
-    ]);
+    return ComicResult(
+      searchResult ??
+          [
+            key == 'fixture'
+                ? _comic
+                : Comic(source: key, id: 'book', title: 'Other book'),
+          ],
+    );
   }
 
   @override
@@ -169,6 +190,9 @@ class _Source extends ComicSource {
   @override
   Future<ComicResult> favorites({String? cursor}) async {
     favoriteReads++;
+    if (favoritesFail) {
+      throw const ComicSourceException('favorites unavailable');
+    }
     if (!hasRemoteFavorites) return super.favorites(cursor: cursor);
     return ComicResult(
       favoritesResponse ??
@@ -332,11 +356,18 @@ class _Library extends ComicLibrary {
   List<ComicProgress>? historyResult;
   Completer<ComicProgress?>? progressGate;
   int favoriteWrites = 0;
+  bool favoriteFails = false;
+  Completer<bool>? favoriteReadGate;
   int favoriteReads = 0, historyReads = 0;
   VoidCallback? onHistoryRead;
   @override
-  Future<void> favorite(Comic comic, bool value) async {
+  Future<void> favorite(
+    Comic comic,
+    bool value, {
+    Iterable<Comic> sources = const [],
+  }) async {
     favoriteWrites++;
+    if (favoriteFails) throw StateError('local favorite unavailable');
     lastFavorite = comic;
     if (value) {
       favoriteKeys.add(comic.key);
@@ -347,7 +378,11 @@ class _Library extends ComicLibrary {
 
   @override
   Future<bool> isFavorite(Comic comic) async =>
-      favoriteKeys.contains(comic.key);
+      favoriteReadGate?.future ?? favoriteKeys.contains(comic.key);
+
+  @override
+  Future<bool> rememberFavoriteSource(Comic favorite, Comic match) =>
+      isFavorite(favorite);
 
   @override
   Future<List<Map<String, dynamic>>> loadTasks() async => savedTasks;
@@ -373,12 +408,13 @@ class _Library extends ComicLibrary {
     String chapter,
     int page, {
     int? pageCount,
+    DateTime? readAt,
   }) async {
     last = ComicProgress(
       comic,
       chapter,
       page,
-      DateTime.now(),
+      readAt ?? DateTime.now(),
       pageCount: pageCount,
     );
   }
@@ -404,8 +440,15 @@ class _NotifyingLibrary extends _Library {
     String chapter,
     int page, {
     int? pageCount,
+    DateTime? readAt,
   }) async {
-    await super.saveProgress(comic, chapter, page, pageCount: pageCount);
+    await super.saveProgress(
+      comic,
+      chapter,
+      page,
+      pageCount: pageCount,
+      readAt: readAt,
+    );
     notifyListeners();
   }
 
@@ -418,10 +461,128 @@ class _NotifyingLibrary extends _Library {
 
 class _FavoriteNotifyingLibrary extends _Library {
   @override
-  Future<void> favorite(Comic comic, bool value) async {
-    await super.favorite(comic, value);
+  Future<void> favorite(
+    Comic comic,
+    bool value, {
+    Iterable<Comic> sources = const [],
+  }) async {
+    await super.favorite(comic, value, sources: sources);
     notifyListeners();
   }
+}
+
+class _TitleFavoriteLibrary extends _FavoriteNotifyingLibrary {
+  final favoriteTitles = <String>{};
+  final knownSources = <String, Comic>{};
+  final progressByKey = <String, ComicProgress>{};
+  final _titleByKey = <String, String>{};
+  List<Comic> lastFavoriteSources = const [];
+  int rememberedSources = 0;
+
+  String _favoriteIdentity(Comic comic) => comic.favoriteAuthorKey == null
+      ? comic.favoriteTitle ?? comic.key
+      : comic.localFavoriteId;
+
+  bool _acceptsAuthors(Comic comic, String identity) => knownSources.values
+      .where(
+        (known) =>
+            known.favoriteAuthorKey != null &&
+            (_titleByKey[known.key] ?? _favoriteIdentity(known)) == identity,
+      )
+      .every(comic.hasCompatibleAuthors);
+
+  String _identity(Comic comic) {
+    final known = knownSources[comic.key];
+    if (known != null && !comic.hasCompatibleAuthors(known)) {
+      return _favoriteIdentity(comic);
+    }
+    final identity =
+        _titleByKey[comic.key] ?? _favoriteIdentity(known ?? comic);
+    return _acceptsAuthors(comic, identity)
+        ? identity
+        : _favoriteIdentity(comic);
+  }
+
+  String _savedIdentity(Comic comic) {
+    final exact = _identity(comic);
+    if (favoriteTitles.contains(exact)) return exact;
+    final known = knownSources.values
+        .where(
+          (known) =>
+              comic.matchesFavorite(known) &&
+              _acceptsAuthors(comic, _identity(known)) &&
+              favoriteTitles.contains(_identity(known)),
+        )
+        .firstOrNull;
+    return known == null ? exact : _identity(known);
+  }
+
+  @override
+  Future<bool> isFavorite(Comic comic) async =>
+      favoriteTitles.contains(_savedIdentity(comic));
+
+  @override
+  Future<Comic> withFavoriteAuthors(Comic comic) async {
+    final identity = _savedIdentity(comic);
+    return comic.withSourceAuthors(
+      knownSources.values.where((page) => _identity(page) == identity),
+    );
+  }
+
+  @override
+  Future<void> favorite(
+    Comic comic,
+    bool value, {
+    Iterable<Comic> sources = const [],
+  }) async {
+    favoriteWrites++;
+    lastFavorite = comic;
+    lastFavoriteSources = sources.toList();
+    final lookup = comic.withSourceAuthors(sources);
+    final identity = _savedIdentity(lookup);
+    if (value) {
+      favoriteTitles.add(identity);
+      for (final page in [
+        ...sources.where(lookup.hasCompatibleAuthors),
+        comic,
+      ]) {
+        knownSources[page.key] = page;
+        _titleByKey[page.key] = identity;
+      }
+    } else {
+      favoriteTitles.remove(identity);
+      knownSources.removeWhere((key, page) => _identity(page) == identity);
+      _titleByKey.removeWhere((_, title) => title == identity);
+    }
+    notifyListeners();
+  }
+
+  @override
+  Future<Comic?> favoriteSource(Comic comic, String sourceKey) async {
+    return knownSources.values
+        .where(
+          (known) =>
+              known.source == sourceKey &&
+              known.hasCompatibleAuthors(comic) &&
+              _identity(known) == _savedIdentity(comic),
+        )
+        .firstOrNull;
+  }
+
+  @override
+  Future<bool> rememberFavoriteSource(Comic favorite, Comic match) async {
+    rememberedSources++;
+    if (!favorite.hasCompatibleAuthors(match)) return false;
+    if (!await isFavorite(favorite)) return false;
+    final identity = _savedIdentity(favorite);
+    knownSources[match.key] = match;
+    _titleByKey[match.key] = identity;
+    return true;
+  }
+
+  @override
+  Future<ComicProgress?> progress(Comic comic) async =>
+      progressByKey[comic.key];
 }
 
 class _RecordingComicDownloads extends ComicDownloads {
@@ -1009,6 +1170,37 @@ void main() {
       },
     );
   }
+
+  testWidgets(
+    'reader keeps the last page time across backgrounding and closing',
+    (tester) async {
+      final library = _Library();
+      await pump(
+        tester,
+        const ComicReaderScreen(
+          comic: _comic,
+          chapter: ComicChapter('one', 'Chapter 1'),
+        ),
+        library,
+        _Source(),
+      );
+      await tester.pump(const Duration(milliseconds: 200));
+      final openedAt = library.last!.updatedAt;
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      await tester.pump();
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      expect(library.last!.updatedAt, openedAt);
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.pageDown);
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(library.last!.page, 1);
+      final turnedAt = library.last!.updatedAt;
+      expect(turnedAt.isAfter(openedAt), isTrue);
+      await tester.pumpWidget(const SizedBox());
+      expect(library.last!.updatedAt, turnedAt);
+    },
+  );
 
   testWidgets(
     'reader saves its first progress when closed before the debounce',
@@ -1787,42 +1979,54 @@ void main() {
     },
   );
 
-  testWidgets('reader favorite keeps source-first saving and can retry', (
-    tester,
-  ) async {
-    final library = _Library();
-    final source = _Source()
-      ..loggedIn = true
-      ..favoriteFails = true;
-    final container = await pump(
-      tester,
-      const ComicReaderScreen(
-        comic: _comic,
-        chapter: ComicChapter('one', 'Chapter 1'),
-      ),
-      library,
-      source,
-    );
-    await tester.sendKeyEvent(LogicalKeyboardKey.space);
-    await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('Favorites'));
-    await tester.pumpAndSettle();
-    expect(source.favoriteWrites, 1);
-    expect(library.favoriteWrites, 0);
-    expect(container.read(comicRemoteFavoritesRevisionProvider), 0);
-    source.favoriteFails = false;
-    await tester.tap(find.byTooltip('Favorites'));
-    await tester.pumpAndSettle();
-    expect(source.favoriteWrites, 2);
-    expect(library.favoriteWrites, 1);
-    expect(container.read(comicRemoteFavoritesRevisionProvider), 1);
-    source.loggedIn = false;
-    await tester.tap(find.byTooltip('Favorites'));
-    await tester.pumpAndSettle();
-    expect(source.favoriteWrites, 2);
-    expect(library.favoriteWrites, 2);
-    expect(tester.takeException(), isNull);
-  });
+  testWidgets(
+    'reader separates local and source favorites and retries source failure',
+    (tester) async {
+      final library = _Library();
+      final source = _Source()
+        ..loggedIn = true
+        ..favoriteFails = true;
+      final container = await pump(
+        tester,
+        const ComicReaderScreen(
+          comic: _comic,
+          chapter: ComicChapter('one', 'Chapter 1'),
+        ),
+        library,
+        source,
+      );
+      await tester.sendKeyEvent(LogicalKeyboardKey.space);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Favorites'));
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const ValueKey('comic-source-favorite-action')),
+      );
+      await tester.pumpAndSettle();
+      expect(source.favoriteWrites, 1);
+      expect(library.favoriteWrites, 0);
+      expect(container.read(comicRemoteFavoritesRevisionProvider), 0);
+      source.favoriteFails = false;
+      await tester.tap(find.byTooltip('Favorites'));
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const ValueKey('comic-source-favorite-action')),
+      );
+      await tester.pumpAndSettle();
+      expect(source.favoriteWrites, 2);
+      expect(library.favoriteWrites, 0);
+      expect(container.read(comicRemoteFavoritesRevisionProvider), 1);
+      source.loggedIn = false;
+      await tester.tap(find.byTooltip('Favorites'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Add to local favorites'));
+      await tester.pumpAndSettle();
+      expect(source.favoriteWrites, 2);
+      expect(library.favoriteWrites, 1);
+      expect(library.favoriteKeys, contains(_comic.key));
+      expect(tester.takeException(), isNull);
+    },
+  );
 
   testWidgets(
     'reader download defaults to current chapter and supports selection',
@@ -6492,7 +6696,7 @@ void main() {
   testWidgets('automatic online favorites load is not recorded as a search', (
     tester,
   ) async {
-    final source = _Source();
+    final source = _Source()..loggedIn = true;
     final container = await pump(
       tester,
       const ComicSearchScreen(
@@ -8427,11 +8631,16 @@ void main() {
         findsOneWidget,
       );
       expect(
-        find.descendant(of: appBar, matching: find.byTooltip('Favorites')),
+        find.descendant(
+          of: appBar,
+          matching: find.byTooltip('Add to local favorites'),
+        ),
         findsOneWidget,
       );
       final download = tester.getCenter(find.byTooltip('Download'));
-      final favorite = tester.getCenter(find.byTooltip('Favorites'));
+      final favorite = tester.getCenter(
+        find.byTooltip('Add to local favorites'),
+      );
       expect(download.dx, lessThan(favorite.dx));
       expect(download.dy, favorite.dy);
       final scrollable = find
@@ -10547,7 +10756,7 @@ void main() {
       library,
       _Source(),
     );
-    await tester.tap(find.byTooltip('Favorites'));
+    await tester.tap(find.byTooltip('Add to local favorites'));
     await tester.pumpAndSettle();
     expect(library.lastFavorite?.coverDate, '2024-05-12');
     expect(library.lastFavorite?.publishedDate, '2024-04-11');
@@ -10769,7 +10978,7 @@ void main() {
     );
 
     expect(find.byIcon(Icons.bookmark), findsOneWidget);
-    await tester.tap(find.byTooltip('Favorites'));
+    await tester.tap(comicSourceFavoriteButton());
     await tester.pumpAndSettle();
     expect(source.favoriteValues, [false]);
     expect(source.favoriteComics.single.extra['favoriteId'], '99');
@@ -12058,6 +12267,942 @@ void main() {
     },
   );
   testWidgets(
+    'local and source favorites can change independently while a source request is pending',
+    (tester) async {
+      final library = _FavoriteNotifyingLibrary();
+      final gate = Completer<void>();
+      final source = _Source()
+        ..loggedIn = true
+        ..favoriteGate = gate;
+      await pump(
+        tester,
+        const ComicDetailScreen(comic: _comic),
+        library,
+        source,
+      );
+      await tester.tap(comicSourceFavoriteButton());
+      await tester.pump();
+      await tester.tap(find.byTooltip('Add to local favorites'));
+      await tester.pump();
+      expect(library.favoriteKeys, contains(_comic.key));
+      expect(source.favoriteValues, [true]);
+      gate.complete();
+      await tester.pumpAndSettle();
+      expect(find.byIcon(Icons.star), findsOneWidget);
+      expect(find.byIcon(Icons.bookmark), findsOneWidget);
+      await tester.tap(find.byTooltip('Remove from local favorites'));
+      await tester.pumpAndSettle();
+      expect(library.favoriteKeys, isEmpty);
+      expect(source.favoriteValues, [true]);
+      expect(find.byIcon(Icons.bookmark), findsOneWidget);
+      await tester.tap(comicSourceFavoriteButton());
+      await tester.pumpAndSettle();
+      expect(source.favoriteValues, [true, false]);
+      expect(library.favoriteWrites, 2);
+    },
+  );
+
+  testWidgets(
+    'local favorite failure retries without reading or writing source favorites',
+    (tester) async {
+      final library = _Library()..favoriteFails = true;
+      final source = _Source()
+        ..loggedIn = true
+        ..favoritesFail = true;
+      await pump(
+        tester,
+        const ComicDetailScreen(comic: _comic),
+        library,
+        source,
+      );
+      await tester.tap(find.byTooltip('Add to local favorites'));
+      await tester.pumpAndSettle();
+      expect(library.favoriteKeys, isEmpty);
+      expect(find.byIcon(Icons.star_outline), findsOneWidget);
+      expect(source.favoriteReads, 0);
+      expect(source.favoriteWrites, 0);
+      library.favoriteFails = false;
+      await tester.tap(find.text('Retry'));
+      await tester.pumpAndSettle();
+      expect(library.favoriteKeys, contains(_comic.key));
+      expect(source.favoriteReads, 0);
+      expect(source.favoriteWrites, 0);
+    },
+  );
+
+  testWidgets('reader local favorites keep comics from another source', (
+    tester,
+  ) async {
+    const otherComic = Comic(
+      source: 'other',
+      id: 'book',
+      title: 'Other book',
+      chapters: [ComicChapter('one', 'Chapter 1')],
+    );
+    final library = _FavoriteNotifyingLibrary()..favoriteKeys.add(_comic.key);
+    final source = _Source('other')
+      ..loggedIn = true
+      ..favoriteFails = true;
+    await pump(
+      tester,
+      const ComicReaderScreen(
+        comic: otherComic,
+        chapter: ComicChapter('one', 'Chapter 1'),
+      ),
+      library,
+      source,
+    );
+    await tester.sendKeyEvent(LogicalKeyboardKey.space);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Favorites'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Add to local favorites'));
+    await tester.pumpAndSettle();
+    expect(library.favoriteKeys, {_comic.key, otherComic.key});
+    expect(source.favoriteWrites, 0);
+    await tester.tap(find.byTooltip('Favorites'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Remove from local favorites'));
+    await tester.pumpAndSettle();
+    expect(library.favoriteKeys, {_comic.key});
+    expect(source.favoriteWrites, 0);
+  });
+
+  for (final detailAuthor in ['Author A', 'Author B']) {
+    testWidgets(
+      'comic detail refreshes a title favorite when missing listing authors resolve to $detailAuthor',
+      (tester) async {
+        final saved = _withComicAuthors(_comic, ['Author A']);
+        const listing = Comic(
+          source: 'other',
+          id: 'other-book',
+          title: 'Fixture book',
+        );
+        final detail = _withComicAuthors(listing, [detailAuthor]);
+        final gate = Completer<Comic>();
+        final source = _Source('other')..detailGate = gate;
+        final library = _TitleFavoriteLibrary()
+          ..favoriteTitles.add(saved.localFavoriteId)
+          ..knownSources[saved.key] = saved;
+        await pump(
+          tester,
+          const ComicDetailScreen(comic: listing),
+          library,
+          source,
+          settle: false,
+        );
+        await pumpFrames(tester);
+        expect(find.byIcon(Icons.star), findsOneWidget);
+        gate.complete(detail);
+        await tester.pumpAndSettle();
+        expect(
+          find.byIcon(
+            detailAuthor == 'Author A' ? Icons.star : Icons.star_outline,
+          ),
+          findsOneWidget,
+        );
+        expect(library.favoriteWrites, 0);
+        expect(library.rememberedSources, 1);
+      },
+    );
+  }
+
+  testWidgets(
+    'comic detail retains listing authors when details omit them before source lookup',
+    (tester) async {
+      final listing = _withComicAuthors(_comic, ['Author A']);
+      final wrong = _withComicAuthors(
+        const Comic(source: 'other', id: 'wrong', title: 'Fixture book'),
+        ['Author B'],
+      );
+      final match = _withComicAuthors(
+        const Comic(source: 'other', id: 'right', title: 'Fixture book'),
+        ['Author A'],
+      );
+      final other = _Source('other')
+        ..searchResult = [wrong, match]
+        ..detailResult = match;
+      final library = _TitleFavoriteLibrary()
+        ..favoriteTitles.add(listing.localFavoriteId)
+        ..knownSources[listing.key] = listing;
+      await pump(
+        tester,
+        ComicDetailScreen(comic: listing),
+        library,
+        _Source()..detailResult = _comic,
+        other: other,
+      );
+      tester
+          .widget<MediaSourceMenu<String>>(find.byType(MediaSourceMenu<String>))
+          .onSelected('other');
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widget<ComicDetailScreen>(find.byType(ComicDetailScreen))
+            .comic
+            .key,
+        match.key,
+      );
+      expect(find.byIcon(Icons.star), findsOneWidget);
+      expect(await library.isFavorite(wrong), isFalse);
+    },
+  );
+
+  testWidgets(
+    'comic detail does not bind conflicting listing and detail authors',
+    (tester) async {
+      final listing = _withComicAuthors(_comic, ['Author A']);
+      final detail = _withComicAuthors(_comic, ['Author B']);
+      final library = _TitleFavoriteLibrary()
+        ..favoriteTitles.add(listing.localFavoriteId)
+        ..knownSources[listing.key] = listing;
+      await pump(
+        tester,
+        ComicDetailScreen(comic: listing),
+        library,
+        _Source()..detailResult = detail,
+      );
+      expect(find.byIcon(Icons.star_outline), findsOneWidget);
+      expect(library.rememberedSources, 0);
+      expect(await library.isFavorite(listing), isTrue);
+      expect(await library.isFavorite(detail), isFalse);
+    },
+  );
+
+  testWidgets(
+    'reopened favorite uses saved authors when switching from an uncredited page',
+    (tester) async {
+      final prior = _withComicAuthors(
+        const Comic(source: 'prior', id: 'prior-book', title: 'Fixture book'),
+        ['Author A'],
+      );
+      final wrong = _withComicAuthors(
+        const Comic(source: 'other', id: 'wrong', title: 'Fixture book'),
+        ['Author B'],
+      );
+      final match = _withComicAuthors(
+        const Comic(source: 'other', id: 'right', title: 'Fixture book'),
+        ['Author A'],
+      );
+      final library = _TitleFavoriteLibrary();
+      await library.favorite(_comic, true, sources: [prior]);
+      final other = _Source('other')
+        ..searchResult = [wrong, match]
+        ..detailResult = match;
+      await pump(
+        tester,
+        const ComicDetailScreen(comic: _comic),
+        library,
+        _Source(),
+        other: other,
+      );
+      expect(find.byTooltip('Remove from local favorites'), findsOneWidget);
+      tester
+          .widget<MediaSourceMenu<String>>(find.byType(MediaSourceMenu<String>))
+          .onSelected('other');
+      await tester.pumpAndSettle();
+      final switched = tester.widget<ComicDetailScreen>(
+        find.byType(ComicDetailScreen),
+      );
+      expect(switched.comic.key, match.key);
+      expect(switched.sourceComics[_comic.source]!.authors, isEmpty);
+      expect(library.knownSources, isNot(contains(wrong.key)));
+    },
+  );
+
+  testWidgets(
+    'reopened favorite checks an uncredited search result against saved authors',
+    (tester) async {
+      final prior = _withComicAuthors(
+        const Comic(source: 'prior', id: 'prior-book', title: 'Fixture book'),
+        ['Author A'],
+      );
+      const candidate = Comic(
+        source: 'other',
+        id: 'wrong',
+        title: 'Fixture book',
+      );
+      final library = _TitleFavoriteLibrary();
+      await library.favorite(_comic, true, sources: [prior]);
+      final other = _Source('other')
+        ..searchResult = [candidate]
+        ..detailResult = _withComicAuthors(candidate, ['Author B']);
+      await pump(
+        tester,
+        const ComicDetailScreen(comic: _comic),
+        library,
+        _Source(),
+        other: other,
+      );
+      tester
+          .widget<MediaSourceMenu<String>>(find.byType(MediaSourceMenu<String>))
+          .onSelected('other');
+      await tester.pumpAndSettle();
+      expect(other.detailRequests, 1);
+      final current = tester.widget<ComicDetailScreen>(
+        find.byType(ComicDetailScreen),
+      );
+      expect(current.comic.key, _comic.key);
+      expect(library.knownSources, isNot(contains(candidate.key)));
+    },
+  );
+
+  testWidgets(
+    'comic source history does not connect different authors through a missing-author page',
+    (tester) async {
+      final prior = _withComicAuthors(
+        const Comic(source: 'prior', id: 'prior-book', title: 'Fixture book'),
+        ['Author A'],
+      );
+      final wrong = _withComicAuthors(
+        const Comic(source: 'other', id: 'wrong', title: 'Fixture book'),
+        ['Author B'],
+      );
+      final match = _withComicAuthors(
+        const Comic(source: 'other', id: 'right', title: 'Fixture book'),
+        ['Author A'],
+      );
+      final other = _Source('other')
+        ..searchResult = [wrong, match]
+        ..detailResult = match;
+      final library = _TitleFavoriteLibrary();
+      await pump(
+        tester,
+        ComicDetailScreen(
+          comic: _comic,
+          sourceComics: {'prior': prior, 'other': wrong},
+        ),
+        library,
+        _Source(),
+        other: other,
+      );
+      tester
+          .widget<MediaSourceMenu<String>>(find.byType(MediaSourceMenu<String>))
+          .onSelected('other');
+      await tester.pumpAndSettle();
+      final switched = tester.widget<ComicDetailScreen>(
+        find.byType(ComicDetailScreen),
+      );
+      expect(switched.comic.key, match.key);
+      expect(other.searches, 1);
+      expect(switched.sourceComics['fixture']!.authors, isEmpty);
+      expect(
+        switched.sourceComics.values.every(match.hasCompatibleAuthors),
+        isTrue,
+      );
+      await tester.tap(find.byTooltip('Add to local favorites'));
+      await tester.pumpAndSettle();
+      expect(
+        library.lastFavoriteSources.every(match.hasCompatibleAuthors),
+        isTrue,
+      );
+      expect(await library.isFavorite(wrong), isFalse);
+    },
+  );
+
+  testWidgets(
+    'comic known source without authors is verified before switching',
+    (tester) async {
+      final current = _withComicAuthors(_comic, ['Author A']);
+      const candidate = Comic(
+        source: 'other',
+        id: 'other-book',
+        title: 'Fixture book',
+      );
+      final wrong = _withComicAuthors(candidate, ['Author B']);
+      final other = _Source('other')
+        ..searchResult = []
+        ..detailResult = wrong;
+      await pump(
+        tester,
+        ComicDetailScreen(
+          comic: current,
+          sourceComics: const {'other': candidate},
+        ),
+        _Library(),
+        _Source()..detailResult = current,
+        other: other,
+      );
+      tester
+          .widget<MediaSourceMenu<String>>(find.byType(MediaSourceMenu<String>))
+          .onSelected('other');
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widget<ComicDetailScreen>(find.byType(ComicDetailScreen))
+            .comic
+            .source,
+        'fixture',
+      );
+      expect(other.detailRequests, 1);
+      expect(other.searches, 1);
+    },
+  );
+
+  testWidgets(
+    'comic missing-author details use the historical author for the local star',
+    (tester) async {
+      final saved = _withComicAuthors(
+        const Comic(source: 'saved', id: 'saved-book', title: 'Fixture book'),
+        ['Author A'],
+      );
+      final prior = _withComicAuthors(
+        const Comic(source: 'prior', id: 'prior-book', title: 'Fixture book'),
+        ['Author B'],
+      );
+      final library = _TitleFavoriteLibrary()
+        ..favoriteTitles.add(saved.localFavoriteId)
+        ..knownSources[saved.key] = saved;
+      await pump(
+        tester,
+        ComicDetailScreen(comic: _comic, sourceComics: {'prior': prior}),
+        library,
+        _Source(),
+      );
+      expect(find.byIcon(Icons.star_outline), findsOneWidget);
+      await tester.tap(find.byTooltip('Add to local favorites'));
+      await tester.pumpAndSettle();
+      expect(library.favoriteTitles, hasLength(2));
+      expect(library.lastFavorite!.authors, isEmpty);
+      expect(await library.isFavorite(prior), isTrue);
+      expect(await library.isFavorite(saved), isTrue);
+    },
+  );
+
+  testWidgets(
+    'comic source response is ignored when same-title metadata changes the author',
+    (tester) async {
+      final listing = _withComicAuthors(_comic, ['Author A']);
+      final changed = _withComicAuthors(_comic, ['Author B']);
+      final detailGate = Completer<Comic>();
+      final searchGate = Completer<ComicResult>();
+      final source = _Source()..detailGate = detailGate;
+      final other = _Source('other')..searchGates[1] = searchGate;
+      await pump(
+        tester,
+        ComicDetailScreen(comic: listing),
+        _Library(),
+        source,
+        other: other,
+        settle: false,
+      );
+      await pumpFrames(tester);
+      tester
+          .widget<MediaSourceMenu<String>>(find.byType(MediaSourceMenu<String>))
+          .onSelected('other');
+      await tester.pump();
+      expect(other.searches, 1);
+      detailGate.complete(changed);
+      await pumpFrames(tester);
+      searchGate.complete(
+        ComicResult([
+          _withComicAuthors(
+            const Comic(
+              source: 'other',
+              id: 'other-book',
+              title: 'Fixture book',
+            ),
+            ['Author A'],
+          ),
+        ]),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widget<ComicDetailScreen>(find.byType(ComicDetailScreen))
+            .comic
+            .source,
+        'fixture',
+      );
+      expect(other.detailRequests, 0);
+    },
+  );
+
+  testWidgets(
+    'comic detail switches saved title sources and returns to the list in one step',
+    (tester) async {
+      const otherComic = Comic(
+        source: 'other',
+        id: 'other-book',
+        title: 'Fixture book',
+        chapters: [ComicChapter('other-one', 'Other chapter')],
+        extra: {'isFavorite': false},
+      );
+      final source = _Source()
+        ..loggedIn = true
+        ..detailResult = _comic;
+      final other = _Source('other')
+        ..loggedIn = true
+        ..detailResult = otherComic;
+      final library = _TitleFavoriteLibrary()
+        ..favoriteTitles.add(_comic.favoriteTitle!)
+        ..knownSources.addAll({_comic.key: _comic, otherComic.key: otherComic})
+        ..progressByKey[otherComic.key] = ComicProgress(
+          otherComic,
+          'other-one',
+          2,
+          DateTime(2026),
+        );
+      final container = await pump(
+        tester,
+        const Scaffold(body: ComicGrid(comics: [_comic])),
+        library,
+        source,
+        other: other,
+      );
+      final selectedSource = container.read(comicSelectedSourceProvider);
+      await waitForComicCardImage(tester, 'Fixture book');
+      await tester.tap(find.text('Fixture book'));
+      await tester.pumpAndSettle();
+      final s = S.of(tester.element(find.byType(ComicDetailScreen)));
+      await tester.tap(find.byTooltip(s.switchComicSource));
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.widgetWithText(CheckedPopupMenuItem<String>, 'Other'),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widget<ComicDetailScreen>(find.byType(ComicDetailScreen))
+            .comic
+            .source,
+        'other',
+      );
+      expect(find.byIcon(Icons.star), findsOneWidget);
+      expect(other.searches, 0);
+      expect(container.read(comicSelectedSourceProvider), selectedSource);
+      await tester.ensureVisible(find.text('Continue reading'));
+      await tester.tap(find.text('Continue reading'));
+      await tester.pumpAndSettle();
+      final reader = tester.widget<ComicReaderScreen>(
+        find.byType(ComicReaderScreen),
+      );
+      expect(reader.comic!.key, otherComic.key);
+      expect(reader.chapter!.id, 'other-one');
+      expect(reader.initialPage, 2);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Remove from local favorites'));
+      await tester.pumpAndSettle();
+      expect(find.byIcon(Icons.star_outline), findsOneWidget);
+      final menu = tester.widget<MediaSourceMenu<String>>(
+        find.byType(MediaSourceMenu<String>),
+      );
+      menu.onSelected('fixture');
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widget<ComicDetailScreen>(find.byType(ComicDetailScreen))
+            .comic
+            .source,
+        'fixture',
+      );
+      expect(source.searches, 0);
+      expect(find.byIcon(Icons.star_outline), findsOneWidget);
+      await tester.tap(find.byTooltip('Add to local favorites'));
+      await tester.pumpAndSettle();
+      expect(find.byIcon(Icons.star), findsOneWidget);
+      expect(container.read(comicSelectedSourceProvider), selectedSource);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(find.byType(ComicDetailScreen), findsNothing);
+      expect(find.byType(ComicGrid), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'comic source lookup remembers a saved title even when target details rename it',
+    (tester) async {
+      const match = Comic(
+        source: 'other',
+        id: 'other-book',
+        title: 'Fixture book',
+        extra: {'isFavorite': true},
+      );
+      const details = Comic(
+        source: 'other',
+        id: 'other-book',
+        title: 'Other language title',
+        chapters: [ComicChapter('other-one', 'Other chapter')],
+      );
+      final source = _Source()..detailResult = _comic;
+      final other = _Source('other')
+        ..searchResult = [match]
+        ..detailResult = details;
+      final library = _TitleFavoriteLibrary()
+        ..favoriteTitles.add(_comic.favoriteTitle!)
+        ..knownSources[_comic.key] = _comic;
+      final container = await pump(
+        tester,
+        const ComicDetailScreen(comic: _comic, downloadedOnly: true),
+        library,
+        source,
+        other: other,
+      );
+      final selectedSource = container.read(comicSelectedSourceProvider);
+      tester
+          .widget<MediaSourceMenu<String>>(find.byType(MediaSourceMenu<String>))
+          .onSelected('other');
+      await tester.pumpAndSettle();
+      final switched = tester.widget<ComicDetailScreen>(
+        find.byType(ComicDetailScreen),
+      );
+      expect(switched.comic.source, 'other');
+      expect(switched.downloadedOnly, isFalse);
+      expect(switched.comic.extra.containsKey('isFavorite'), isFalse);
+      expect(find.text('Other language title'), findsWidgets);
+      expect(find.byIcon(Icons.star), findsOneWidget);
+      expect(other.searches, 1);
+      expect(container.read(comicSelectedSourceProvider), selectedSource);
+      tester
+          .widget<MediaSourceMenu<String>>(find.byType(MediaSourceMenu<String>))
+          .onSelected('fixture');
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widget<ComicDetailScreen>(find.byType(ComicDetailScreen))
+            .comic
+            .source,
+        'fixture',
+      );
+      expect(source.searches, 0);
+      expect(find.byIcon(Icons.star), findsOneWidget);
+    },
+  );
+
+  for (final inReader in [false, true]) {
+    testWidgets(
+      'comic source switch keeps the first star after a rename (reader: $inReader)',
+      (tester) async {
+        const target = Comic(source: 'other', id: '20', title: 'Fixture book');
+        final other = _Source('other')
+          ..searchResult = [target]
+          ..detailResult = const Comic(
+            source: 'other',
+            id: '20',
+            title: 'Other language title',
+            chapters: [ComicChapter('one', 'Chapter 1')],
+          );
+        final library = _TitleFavoriteLibrary();
+        await pump(
+          tester,
+          const ComicDetailScreen(comic: _comic),
+          library,
+          _Source(),
+          other: other,
+        );
+        final menu = find.byType(MediaSourceMenu<String>);
+        tester.widget<MediaSourceMenu<String>>(menu).onSelected('other');
+        await tester.pumpAndSettle();
+        expect(find.text('Other language title'), findsWidgets);
+        if (inReader) {
+          await tester.ensureVisible(find.text('Start reading'));
+          await tester.tap(find.text('Start reading'));
+          await tester.pumpAndSettle();
+          await tester.sendKeyEvent(LogicalKeyboardKey.space);
+          await tester.pumpAndSettle();
+          await tester.tap(find.byTooltip('Favorites'));
+          await tester.pumpAndSettle();
+          await tester.tap(find.text('Add to local favorites'));
+          await tester.pumpAndSettle();
+          await tester.binding.handlePopRoute();
+        } else {
+          await tester.tap(find.byTooltip('Add to local favorites'));
+        }
+        await tester.pumpAndSettle();
+        expect(await library.isFavorite(_comic), isTrue);
+        tester.widget<MediaSourceMenu<String>>(menu).onSelected('fixture');
+        await tester.pumpAndSettle();
+        expect(find.byIcon(Icons.star), findsOneWidget);
+        expect(library.favoriteTitles, hasLength(1));
+      },
+    );
+  }
+
+  testWidgets(
+    'comic source listing matches a favorite before details rename it',
+    (tester) async {
+      const listing = Comic(source: 'other', id: '20', title: 'Fixture book');
+      const detail = Comic(
+        source: 'other',
+        id: '20',
+        title: 'Other language title',
+      );
+      final library = _TitleFavoriteLibrary()
+        ..favoriteTitles.add(_comic.favoriteTitle!);
+      await pump(
+        tester,
+        const ComicDetailScreen(comic: listing),
+        library,
+        _Source(),
+        other: _Source('other')..detailResult = detail,
+      );
+      expect(find.text(detail.title), findsWidgets);
+      expect(find.byIcon(Icons.star), findsOneWidget);
+      expect(await library.isFavorite(detail), isTrue);
+    },
+  );
+
+  testWidgets(
+    'comic source lookup keeps a valid title when details only give an ID',
+    (tester) async {
+      final other = _Source('other')
+        ..searchResult = const [
+          Comic(source: 'other', id: '20', title: 'Fixture book'),
+        ]
+        ..detailResult = const Comic(source: 'other', id: '20', title: '20');
+      await pump(
+        tester,
+        const ComicDetailScreen(comic: _comic),
+        _TitleFavoriteLibrary(),
+        _Source(),
+        other: other,
+      );
+      final menu = find.byType(MediaSourceMenu<String>);
+      tester.widget<MediaSourceMenu<String>>(menu).onSelected('other');
+      await tester.pumpAndSettle();
+      expect(find.text('Fixture book'), findsWidgets);
+      expect(tester.widget<MediaSourceMenu<String>>(menu).current, 'other');
+      tester.widget<MediaSourceMenu<String>>(menu).onSelected('fixture');
+      await tester.pumpAndSettle();
+      expect(tester.widget<MediaSourceMenu<String>>(menu).current, 'fixture');
+    },
+  );
+
+  for (final failure in [false, true]) {
+    testWidgets(
+      'comic source lookup keeps current details on missing match or error (failure: $failure)',
+      (tester) async {
+        final source = _Source()..detailResult = _comic;
+        final other = _Source('other')
+          ..searchResult = []
+          ..fail = failure;
+        final container = await pump(
+          tester,
+          const ComicDetailScreen(comic: _comic),
+          _Library(),
+          source,
+          other: other,
+        );
+        final selectedSource = container.read(comicSelectedSourceProvider);
+        final s = S.of(tester.element(find.byType(ComicDetailScreen)));
+        tester
+            .widget<MediaSourceMenu<String>>(
+              find.byType(MediaSourceMenu<String>),
+            )
+            .onSelected('other');
+        await tester.pumpAndSettle();
+        expect(
+          tester
+              .widget<ComicDetailScreen>(find.byType(ComicDetailScreen))
+              .comic
+              .source,
+          'fixture',
+        );
+        expect(
+          find.text(
+            failure
+                ? s.workSourceLoadFailed('Other')
+                : s.workSourceNotFound('Other'),
+          ),
+          findsOneWidget,
+        );
+        expect(container.read(comicSelectedSourceProvider), selectedSource);
+        expect(
+          tester
+              .widget<MediaSourceMenu<String>>(
+                find.byType(MediaSourceMenu<String>),
+              )
+              .loading,
+          isFalse,
+        );
+      },
+    );
+  }
+
+  testWidgets('comic source lookup ignores responses after settings change', (
+    tester,
+  ) async {
+    final gate = Completer<ComicResult>();
+    final source = _Source()..detailResult = _comic;
+    final other = _Source('other')..searchGates[1] = gate;
+    final container = await pump(
+      tester,
+      const ComicDetailScreen(comic: _comic),
+      _Library(),
+      source,
+      other: other,
+    );
+    tester
+        .widget<MediaSourceMenu<String>>(find.byType(MediaSourceMenu<String>))
+        .onSelected('other');
+    await tester.pump();
+    expect(other.searches, 1);
+    container.read(comicSettingsRevisionProvider.notifier).state++;
+    await tester.pump();
+    gate.complete(
+      const ComicResult([
+        Comic(source: 'other', id: 'other-book', title: 'Fixture book'),
+      ]),
+    );
+    await tester.pumpAndSettle();
+    expect(
+      tester
+          .widget<ComicDetailScreen>(find.byType(ComicDetailScreen))
+          .comic
+          .source,
+      'fixture',
+    );
+    expect(find.text('Other language title'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+    'comic source menu keeps the disabled current source and hides when no target is enabled',
+    (tester) async {
+      tester.view.physicalSize = const Size(320, 640);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await StorageService.setBool('comic_fixture_enabled', false);
+      final container = await pump(
+        tester,
+        const ComicDetailScreen(comic: _comic),
+        _Library(),
+        _Source(),
+        other: _Source('other'),
+      );
+      final menu = tester.widget<MediaSourceMenu<String>>(
+        find.byType(MediaSourceMenu<String>),
+      );
+      expect(menu.sources, {'fixture': 'Fixture', 'other': 'Other'});
+      await tester.tap(find.byTooltip(menu.tooltip));
+      await tester.pumpAndSettle();
+      expect(
+        find.widgetWithText(CheckedPopupMenuItem<String>, 'Other'),
+        findsOneWidget,
+      );
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      await StorageService.setBool('comic_other_enabled', false);
+      container.read(comicSettingsRevisionProvider.notifier).state++;
+      await tester.pumpAndSettle();
+      expect(find.byType(MediaSourceMenu<String>), findsNothing);
+      expect(find.text('Fixture'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'comic source login failure keeps current details and offers comic settings',
+    (tester) async {
+      final other = _Source('other')
+        ..searchError = const ComicSourceException(
+          'sign in',
+          loginRequired: true,
+        );
+      await pump(
+        tester,
+        const ComicDetailScreen(comic: _comic),
+        _Library(),
+        _Source(),
+        other: other,
+      );
+      final s = S.of(tester.element(find.byType(ComicDetailScreen)));
+      tester
+          .widget<MediaSourceMenu<String>>(find.byType(MediaSourceMenu<String>))
+          .onSelected('other');
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widget<ComicDetailScreen>(find.byType(ComicDetailScreen))
+            .comic
+            .source,
+        'fixture',
+      );
+      expect(find.text(s.comicLoginRequired), findsOneWidget);
+      await tester.tap(find.text(s.comicSettings));
+      await tester.pumpAndSettle();
+      expect(find.byType(ComicSettingsScreen), findsOneWidget);
+    },
+  );
+
+  testWidgets('opening the reader cancels a pending comic source switch', (
+    tester,
+  ) async {
+    final gate = Completer<ComicResult>();
+    final other = _Source('other')..searchGates[1] = gate;
+    await pump(
+      tester,
+      const ComicDetailScreen(comic: _comic),
+      _Library(),
+      _Source(),
+      other: other,
+    );
+    tester
+        .widget<MediaSourceMenu<String>>(find.byType(MediaSourceMenu<String>))
+        .onSelected('other');
+    await tester.pump();
+    await tester.ensureVisible(find.text('Start reading'));
+    await tester.tap(find.text('Start reading'));
+    await tester.pumpAndSettle();
+    expect(find.byType(ComicReaderScreen), findsOneWidget);
+    gate.complete(
+      const ComicResult([
+        Comic(source: 'other', id: 'other-book', title: 'Fixture book'),
+      ]),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(ComicReaderScreen), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(
+      tester
+          .widget<ComicDetailScreen>(find.byType(ComicDetailScreen))
+          .comic
+          .source,
+      'fixture',
+    );
+    expect(
+      tester
+          .widget<MediaSourceMenu<String>>(find.byType(MediaSourceMenu<String>))
+          .loading,
+      isFalse,
+    );
+  });
+
+  testWidgets(
+    'comic detail refreshes title favorite status after placeholder metadata loads',
+    (tester) async {
+      const placeholder = Comic(source: 'fixture', id: 'book', title: 'book');
+      final gate = Completer<Comic>();
+      final source = _Source()..detailGate = gate;
+      final library = _TitleFavoriteLibrary()
+        ..favoriteTitles.add(_comic.favoriteTitle!);
+      await pump(
+        tester,
+        const ComicDetailScreen(comic: placeholder),
+        library,
+        source,
+        other: _Source('other'),
+        settle: false,
+      );
+      await tester.pump();
+      final star = tester.widget<IconButton>(
+        find.ancestor(
+          of: find.byTooltip('Add to local favorites'),
+          matching: find.byType(IconButton),
+        ),
+      );
+      expect(star.onPressed, isNull);
+      expect(find.byType(MediaSourceMenu<String>), findsNothing);
+      gate.complete(_comic);
+      await tester.pumpAndSettle();
+      expect(find.byIcon(Icons.star), findsOneWidget);
+      expect(find.byType(MediaSourceMenu<String>), findsOneWidget);
+      expect(library.favoriteWrites, 0);
+    },
+  );
+
+  testWidgets(
     'source favorite failure never silently writes a local favorite',
     (tester) async {
       final source = _Source()
@@ -12070,7 +13215,7 @@ void main() {
         library,
         source,
       );
-      await tester.tap(find.byTooltip('Favorites'));
+      await tester.tap(comicSourceFavoriteButton());
       await tester.pumpAndSettle();
       expect(source.favoriteWrites, 1);
       expect(library.favoriteWrites, 0);
@@ -12087,12 +13232,12 @@ void main() {
       await tester.tap(find.text('Retry'));
       await tester.pumpAndSettle();
       expect(source.favoriteWrites, 2);
-      expect(library.favoriteWrites, 1);
+      expect(library.favoriteWrites, 0);
       expect(find.text('Save locally'), findsNothing);
       source.loggedIn = false;
-      await tester.tap(find.byTooltip('Favorites'));
+      await tester.tap(comicSourceFavoriteButton());
       await tester.pumpAndSettle();
-      expect(library.favoriteWrites, 2);
+      expect(library.favoriteWrites, 0);
     },
   );
   testWidgets(
@@ -12108,7 +13253,7 @@ void main() {
         theme: ThemeData(colorScheme: colorScheme),
       );
 
-      final icon = tester.widget<Icon>(find.byIcon(Icons.bookmark));
+      final icon = tester.widget<Icon>(find.byIcon(Icons.star));
       expect(icon.color, colorScheme.primary);
       final appBar = find.byType(AppBar);
       final download = find.descendant(
@@ -12117,11 +13262,11 @@ void main() {
       );
       final favorite = find.descendant(
         of: appBar,
-        matching: find.byTooltip('Favorites'),
+        matching: find.byTooltip('Remove from local favorites'),
       );
       expect(
         tester.getCenter(favorite).dx - tester.getCenter(download).dx,
-        closeTo(40, 0.1),
+        closeTo(80, 0.1),
       );
       for (final action in [download, favorite]) {
         final button = find.ancestor(
@@ -12132,10 +13277,10 @@ void main() {
         final icon = find.descendant(of: button, matching: find.byType(Icon));
         expect(tester.getSize(icon), const Size(24, 24));
       }
-      await tester.tap(find.byTooltip('Favorites'));
+      await tester.tap(find.byTooltip('Remove from local favorites'));
       await tester.pumpAndSettle();
 
-      expect(find.byIcon(Icons.bookmark_add_outlined), findsOneWidget);
+      expect(find.byIcon(Icons.star_outline), findsOneWidget);
       expect(library.favoriteWrites, 1);
       expect(library.favoriteKeys, isEmpty);
       expect(container.read(comicRemoteFavoritesRevisionProvider), 0);
@@ -12162,7 +13307,7 @@ void main() {
         source,
       );
 
-      await tester.tap(find.byTooltip('Favorites'));
+      await tester.tap(comicSourceFavoriteButton());
       await tester.pumpAndSettle();
       expect(source.favoriteValues, [false]);
       expect(library.favoriteWrites, 0);
@@ -12185,8 +13330,8 @@ void main() {
       await tester.tap(find.text('Retry'));
       await tester.pumpAndSettle();
       expect(source.favoriteValues, [false, false]);
-      expect(library.favoriteWrites, 1);
-      expect(library.favoriteKeys, isEmpty);
+      expect(library.favoriteWrites, 0);
+      expect(library.favoriteKeys, contains(comic.key));
       expect(find.byIcon(Icons.bookmark_add_outlined), findsOneWidget);
       expect(container.read(comicRemoteFavoritesRevisionProvider), 1);
     },
@@ -12213,7 +13358,7 @@ void main() {
       settle: false,
     );
 
-    await tester.tap(find.byTooltip('Favorites'));
+    await tester.tap(comicSourceFavoriteButton());
     await tester.pump();
     source.detailGate!.complete(
       const Comic(
@@ -12236,6 +13381,8 @@ void main() {
       tester.widget<WorkTitleHeader>(find.byType(WorkTitleHeader)).title,
       'Loaded title',
     );
+    await tester.tap(find.byTooltip('Add to local favorites'));
+    await tester.pumpAndSettle();
     expect(library.lastFavorite?.title, 'Loaded title');
     expect(library.lastFavorite?.description, 'Loaded description');
   });
@@ -12262,23 +13409,23 @@ void main() {
         source,
       );
 
-      await tester.tap(find.byTooltip('Favorites'));
+      await tester.tap(comicSourceFavoriteButton());
       await tester.pump();
-      await tester.tap(find.byTooltip('Favorites'));
+      await tester.tap(comicSourceFavoriteButton());
       await tester.pump();
       expect(source.favoriteValues, [true]);
       expect(library.favoriteWrites, 0);
 
       gate.complete();
       await tester.pumpAndSettle();
-      expect(library.favoriteWrites, 1);
-      expect(library.lastFavorite?.extra['isFavorite'], true);
+      expect(library.favoriteWrites, 0);
+      expect(library.lastFavorite, isNull);
       expect(container.read(comicRemoteFavoritesRevisionProvider), 1);
 
-      await tester.tap(find.byTooltip('Favorites'));
+      await tester.tap(comicSourceFavoriteButton());
       await tester.pumpAndSettle();
       expect(source.favoriteValues, [true, false]);
-      expect(library.favoriteWrites, 2);
+      expect(library.favoriteWrites, 0);
       expect(library.favoriteKeys, isEmpty);
       expect(find.byIcon(Icons.bookmark_add_outlined), findsOneWidget);
       expect(container.read(comicRemoteFavoritesRevisionProvider), 2);
@@ -12300,7 +13447,7 @@ void main() {
       ..detailResult = comic;
     await pump(tester, const ComicDetailScreen(comic: comic), library, source);
 
-    await tester.tap(find.byTooltip('Favorites'));
+    await tester.tap(comicSourceFavoriteButton());
     await tester.pumpAndSettle();
     expect(source.favoriteValues, [false]);
     await Scrollable.ensureVisible(
@@ -12314,16 +13461,341 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('Favorites'));
     await tester.pumpAndSettle();
+    await tester.tap(
+      find.byKey(const ValueKey('comic-source-favorite-action')),
+    );
+    await tester.pumpAndSettle();
     expect(source.favoriteValues, [false, true]);
 
     source.favoritesResponse = [comic];
     await tester.pageBack();
     await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('Favorites'));
+    await tester.tap(comicSourceFavoriteButton());
     await tester.pumpAndSettle();
     expect(source.favoriteValues, [false, true, false]);
-    expect(library.favoriteKeys, isEmpty);
+    expect(library.favoriteKeys, contains(comic.key));
   });
+
+  testWidgets(
+    'account changes discard source favorite state and keep local favorites',
+    (tester) async {
+      const comic = Comic(
+        source: 'fixture',
+        id: 'book',
+        title: 'Fixture book',
+        extra: {'isFavorite': true},
+      );
+      final source = _Source()
+        ..loggedIn = true
+        ..detailResult = comic
+        ..favoritesResponse = [];
+      final library = _Library()..favoriteKeys.add(comic.key);
+      final container = await pump(
+        tester,
+        const ComicDetailScreen(comic: comic),
+        library,
+        source,
+      );
+      expect(find.byIcon(Icons.bookmark), findsOneWidget);
+      container.read(comicSettingsRevisionProvider.notifier).state++;
+      await tester.pumpAndSettle();
+      expect(
+        container.read(comicSourceFavoriteStateProvider(comic.key)),
+        isNull,
+      );
+      expect(find.byIcon(Icons.star), findsOneWidget);
+      await tester.tap(comicSourceFavoriteButton());
+      await tester.pumpAndSettle();
+      expect(source.favoriteReads, 1);
+      expect(source.favoriteValues, [true]);
+      expect(library.favoriteWrites, 0);
+      expect(library.favoriteKeys, contains(comic.key));
+    },
+  );
+
+  testWidgets(
+    'source response from the previous account does not restore its favorite marker',
+    (tester) async {
+      const comic = Comic(
+        source: 'fixture',
+        id: 'book',
+        title: 'Fixture book',
+        extra: {'isFavorite': false},
+      );
+      final gate = Completer<void>();
+      final source = _Source()
+        ..loggedIn = true
+        ..detailResult = comic
+        ..favoriteGate = gate;
+      final container = await pump(
+        tester,
+        const ComicDetailScreen(comic: comic),
+        _Library(),
+        source,
+      );
+      await tester.tap(comicSourceFavoriteButton());
+      await tester.pump();
+      container.read(comicSettingsRevisionProvider.notifier).state++;
+      await tester.pump();
+      gate.complete();
+      await tester.pumpAndSettle();
+      expect(
+        container.read(comicSourceFavoriteStateProvider(comic.key)),
+        isNull,
+      );
+      expect(find.byIcon(Icons.bookmark), findsNothing);
+      expect(find.byIcon(Icons.star_outline), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'account changes clear source errors and invalidate the old detail retry',
+    (tester) async {
+      final source = _Source()
+        ..loggedIn = true
+        ..favoriteFails = true;
+      final container = await pump(
+        tester,
+        const ComicDetailScreen(comic: _comic),
+        _Library(),
+        source,
+      );
+      await tester.tap(comicSourceFavoriteButton());
+      await tester.pumpAndSettle();
+      final retry = tester
+          .widget<TextButton>(find.widgetWithText(TextButton, 'Retry'))
+          .onPressed!;
+      expect(source.favoriteWrites, 1);
+      container.read(comicSettingsRevisionProvider.notifier).state++;
+      await tester.pumpAndSettle();
+      expect(find.text('favorite rejected'), findsNothing);
+      source.favoriteFails = false;
+      retry();
+      await tester.pumpAndSettle();
+      expect(source.favoriteWrites, 1);
+    },
+  );
+
+  testWidgets(
+    'late source failure from the previous account does not offer a detail retry',
+    (tester) async {
+      final gate = Completer<void>();
+      final source = _Source()
+        ..loggedIn = true
+        ..favoriteGate = gate
+        ..favoriteFails = true;
+      final container = await pump(
+        tester,
+        const ComicDetailScreen(comic: _comic),
+        _Library(),
+        source,
+      );
+      await tester.tap(comicSourceFavoriteButton());
+      await tester.pump();
+      container.read(comicSettingsRevisionProvider.notifier).state++;
+      await tester.pump();
+      gate.complete();
+      await tester.pumpAndSettle();
+      expect(find.text('favorite rejected'), findsNothing);
+      expect(find.text('Retry'), findsNothing);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'reader source retry from the previous account cannot write again',
+    (tester) async {
+      final source = _Source()
+        ..loggedIn = true
+        ..favoriteFails = true;
+      final container = await pump(
+        tester,
+        const ComicReaderScreen(
+          comic: _comic,
+          chapter: ComicChapter('one', 'Chapter 1'),
+        ),
+        _Library(),
+        source,
+      );
+      await tester.sendKeyEvent(LogicalKeyboardKey.space);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Favorites'));
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const ValueKey('comic-source-favorite-action')),
+      );
+      await tester.pumpAndSettle();
+      final retry = tester
+          .widget<TextButton>(find.widgetWithText(TextButton, 'Retry'))
+          .onPressed!;
+      expect(source.favoriteWrites, 1);
+      container.read(comicSettingsRevisionProvider.notifier).state++;
+      await tester.pump();
+      source.favoriteFails = false;
+      retry();
+      await tester.pumpAndSettle();
+      expect(source.favoriteWrites, 1);
+    },
+  );
+
+  testWidgets(
+    'reader waits for local favorite status and submits the displayed target',
+    (tester) async {
+      final gate = Completer<bool>();
+      final library = _Library()..favoriteReadGate = gate;
+      await pump(
+        tester,
+        const ComicReaderScreen(
+          comic: _comic,
+          chapter: ComicChapter('one', 'Chapter 1'),
+        ),
+        library,
+        _Source(),
+      );
+      await tester.sendKeyEvent(LogicalKeyboardKey.space);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Favorites'));
+      await tester.pumpAndSettle();
+      MenuItemButton localItem() => tester.widget<MenuItemButton>(
+        find.widgetWithText(MenuItemButton, 'Add to local favorites'),
+      );
+      expect(localItem().onPressed, isNull);
+      gate.complete(false);
+      await tester.pumpAndSettle();
+      final add = localItem().onPressed!;
+      library.favoriteReadGate = null;
+      library.favoriteKeys.add(_comic.key);
+      add();
+      await tester.pumpAndSettle();
+      expect(library.favoriteKeys, contains(_comic.key));
+      expect(library.favoriteWrites, 1);
+    },
+  );
+
+  testWidgets(
+    'unknown reader source status first reveals an existing favorite before removal',
+    (tester) async {
+      final source = _Source()
+        ..loggedIn = true
+        ..favoritesResponse = [_comic];
+      await pump(
+        tester,
+        const ComicReaderScreen(
+          comic: _comic,
+          chapter: ComicChapter('one', 'Chapter 1'),
+        ),
+        _Library(),
+        source,
+      );
+      await tester.sendKeyEvent(LogicalKeyboardKey.space);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Favorites'));
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const ValueKey('comic-source-favorite-action')),
+      );
+      await tester.pumpAndSettle();
+      expect(source.favoriteWrites, 0);
+      await tester.tap(find.byTooltip('Favorites'));
+      await tester.pumpAndSettle();
+      expect(find.text('Remove from online favorites'), findsOneWidget);
+      await tester.tap(
+        find.byKey(const ValueKey('comic-source-favorite-action')),
+      );
+      await tester.pumpAndSettle();
+      expect(source.favoriteValues, [false]);
+    },
+  );
+
+  testWidgets(
+    'HT source removal retains the discovered record when retrying a failure',
+    (tester) async {
+      const comic = Comic(source: 'htmanga', id: '42', title: 'Saved HT book');
+      final source = _Source('htmanga')
+        ..loggedIn = true
+        ..detailResult = comic
+        ..favoriteFails = true
+        ..favoritesResponse = const [
+          Comic(
+            source: 'htmanga',
+            id: '42',
+            title: 'HT book',
+            extra: {'favoriteId': '99'},
+          ),
+        ];
+      await pump(
+        tester,
+        const ComicDetailScreen(comic: comic),
+        _Library(),
+        source,
+      );
+      await tester.tap(comicSourceFavoriteButton());
+      await tester.pumpAndSettle();
+      expect(source.favoriteWrites, 0);
+      await tester.tap(comicSourceFavoriteButton());
+      await tester.pumpAndSettle();
+      expect(source.favoriteComics.single.extra['favoriteId'], '99');
+      source.favoriteFails = false;
+      await tester.tap(find.text('Retry'));
+      await tester.pumpAndSettle();
+      expect(source.favoriteValues, [false, false]);
+      expect(source.favoriteComics.last.extra['favoriteId'], '99');
+    },
+  );
+
+  testWidgets(
+    'reader HT removal retry retains the discovered favorite record',
+    (tester) async {
+      const comic = Comic(
+        source: 'htmanga',
+        id: '42',
+        title: 'Saved HT book',
+        chapters: [ComicChapter('one', 'Chapter 1')],
+      );
+      final source = _Source('htmanga')
+        ..loggedIn = true
+        ..favoriteFails = true
+        ..favoritesResponse = const [
+          Comic(
+            source: 'htmanga',
+            id: '42',
+            title: 'HT book',
+            extra: {'favoriteId': '99'},
+          ),
+        ];
+      await pump(
+        tester,
+        const ComicReaderScreen(
+          comic: comic,
+          chapter: ComicChapter('one', 'Chapter 1'),
+        ),
+        _Library(),
+        source,
+      );
+      await tester.sendKeyEvent(LogicalKeyboardKey.space);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Favorites'));
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const ValueKey('comic-source-favorite-action')),
+      );
+      await tester.pumpAndSettle();
+      expect(source.favoriteWrites, 0);
+      await tester.tap(find.byTooltip('Favorites'));
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const ValueKey('comic-source-favorite-action')),
+      );
+      await tester.pumpAndSettle();
+      expect(source.favoriteComics.single.extra['favoriteId'], '99');
+      source.favoriteFails = false;
+      await tester.tap(find.text('Retry'));
+      await tester.pumpAndSettle();
+      expect(source.favoriteValues, [false, false]);
+      expect(source.favoriteComics.last.extra['favoriteId'], '99');
+    },
+  );
 
   testWidgets('HT favorite IDs survive details metadata', (tester) async {
     const comic = Comic(
@@ -12347,7 +13819,7 @@ void main() {
     );
 
     expect(find.byIcon(Icons.bookmark), findsOneWidget);
-    await tester.tap(find.byTooltip('Favorites'));
+    await tester.tap(comicSourceFavoriteButton());
     await tester.pumpAndSettle();
     expect(source.favoriteValues, [false]);
     expect(source.favoriteComics.single.extra['favoriteId'], '99');
@@ -12355,7 +13827,7 @@ void main() {
     expect(container.read(comicRemoteFavoritesRevisionProvider), 1);
   });
   testWidgets(
-    'unknown source status is checked before removing a local favorite',
+    'unknown source status is checked without removing a local favorite',
     (tester) async {
       const comic = Comic(source: 'htmanga', id: '42', title: 'HT book');
       final library = _Library()..favoriteKeys.add(comic.key);
@@ -12377,13 +13849,17 @@ void main() {
         source,
       );
 
-      await tester.tap(find.byTooltip('Favorites'));
+      await tester.tap(comicSourceFavoriteButton());
       await tester.pumpAndSettle();
 
       expect(source.favoriteReads, 1);
+      expect(source.favoriteValues, isEmpty);
+      expect(find.byTooltip('Remove from online favorites'), findsOneWidget);
+      await tester.tap(comicSourceFavoriteButton());
+      await tester.pumpAndSettle();
       expect(source.favoriteValues, [false]);
       expect(source.favoriteComics.single.extra['favoriteId'], '99');
-      expect(library.favoriteKeys, isEmpty);
+      expect(library.favoriteKeys, contains(comic.key));
       expect(container.read(comicRemoteFavoritesRevisionProvider), 1);
     },
   );
@@ -12401,6 +13877,7 @@ void main() {
       const ComicDetailScreen(comic: comic),
       _Library(),
       _Source('nhentai')
+        ..loggedIn = true
         ..detailResult = const Comic(
           source: 'nhentai',
           id: '42',
@@ -14149,6 +15626,10 @@ void main() {
 
       final card = find.byType(LocalHistoryCard);
       expect(card, findsOneWidget);
+      expect(
+        find.descendant(of: card, matching: find.text('2026-01-01 00:00')),
+        findsOneWidget,
+      );
       expect(
         find.descendant(of: card, matching: find.text('Chapter 2')),
         findsOneWidget,

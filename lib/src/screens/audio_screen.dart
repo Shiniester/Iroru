@@ -45,6 +45,7 @@ import '../widgets/works_grid_view.dart';
 import 'downloads_screen.dart';
 import 'blocked_items_screen.dart';
 import 'history_screen.dart';
+import 'audio_local_favorites_screen.dart';
 import 'local_downloads_screen.dart';
 import 'playlists_screen.dart';
 import 'search_screen.dart';
@@ -110,6 +111,18 @@ class _AudioScreenState extends ConsumerState<AudioScreen>
               ),
             );
           }
+          break;
+        case 'localFavorites':
+          tabs.add(
+            _TabInfo(
+              id: page,
+              title: S.of(context).localFavorites,
+              icon: Icons.star_outline,
+              widget: DeferredTabContent(
+                builder: (_) => const AudioLocalFavoritesScreen(),
+              ),
+            ),
+          );
           break;
         case 'history':
           tabs.add(
@@ -352,6 +365,7 @@ class _AudioScreenState extends ConsumerState<AudioScreen>
     final scope = switch (_selectedPageId) {
       'onlineMarks' => SearchScope.onlineMarks,
       'history' => SearchScope.history,
+      'localFavorites' => SearchScope.localFavorites,
       'playlists' => SearchScope.playlists,
       'downloads' => SearchScope.downloads,
       _ => SearchScope.globalWorks,
@@ -380,7 +394,7 @@ class _AudioScreenState extends ConsumerState<AudioScreen>
     'popular' => source == AudioSource.asmrOne,
     'recommended' => source == AudioSource.asmrOne,
     'onlineMarks' => source == AudioSource.asmrOne && settings.showOnlineMarks,
-    'history' || 'downloads' => true,
+    'history' || 'downloads' || 'localFavorites' => true,
     'playlists' =>
       source == AudioSource.asmrOne &&
           settings.showPlaylists &&
@@ -396,6 +410,7 @@ class _AudioScreenState extends ConsumerState<AudioScreen>
       'recommended' => s.displayModeRecommended,
       'onlineMarks' => s.libraryMarks,
       'history' => s.libraryHistory,
+      'localFavorites' => s.localFavorites,
       'playlists' => s.libraryFavorites,
       'downloads' => s.libraryDownloads,
       'subtitleLibrary' => s.librarySubtitles,
@@ -408,6 +423,7 @@ class _AudioScreenState extends ConsumerState<AudioScreen>
     'recommended' => Icons.auto_awesome,
     'onlineMarks' => Icons.bookmark,
     'history' => Icons.history,
+    'localFavorites' => Icons.star_outline,
     'playlists' => Icons.favorite_border,
     'downloads' => Icons.download_done,
     'subtitleLibrary' => Icons.subtitles,
@@ -506,7 +522,12 @@ class _AudioScreenState extends ConsumerState<AudioScreen>
       ),
       LibraryDrawerSection(
         title: s.libraryLocal,
-        children: pageTiles(const {'history', 'downloads', 'subtitleLibrary'}),
+        children: pageTiles(const {
+          'history',
+          'downloads',
+          'subtitleLibrary',
+          'localFavorites',
+        }),
       ),
       LibraryDrawerSection(
         title: s.libraryBrowseOptions,

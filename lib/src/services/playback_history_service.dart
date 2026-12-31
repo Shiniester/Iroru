@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:just_audio/just_audio.dart' show PlayerState, ProcessingState;
 import '../models/audio_track.dart';
 import '../models/history_record.dart';
 import '../models/work.dart';
@@ -23,12 +24,16 @@ class _TrackChangeSnapshot {
     required this.playlistIndex,
     required this.playlistTotal,
     required this.positionMs,
+    required this.playingReady,
+    required this.observedAt,
   });
 
   final AudioTrack track;
   final int playlistIndex;
   final int playlistTotal;
   final int positionMs;
+  final bool playingReady;
+  final DateTime observedAt;
 }
 
 /// 播放历史服务 - 负责播放历史的写入、节流和即时落盘
@@ -46,9 +51,11 @@ class PlaybackHistoryService {
 
   PlaybackHistoryService._({
     this._store = const DatabasePlaybackHistoryStore(),
-  });
+    DateTime Function()? now,
+  }) : _now = now ?? DateTime.now;
 
   final PlaybackHistoryStore _store;
+  final DateTime Function() _now;
 
   // --- 当前播放会话 snapshot ---
   int? _currentWorkId;
@@ -57,6 +64,8 @@ class PlaybackHistoryService {
   int _playlistTotal = 0;
   int _lastKnownPositionMs = 0;
   int _lastPersistedPositionMs = 0;
+  DateTime? _lastPlayedTime;
+  bool _isPlaying = false;
   Work? _currentWork;
   bool _dirty = false;
 
@@ -68,7 +77,9 @@ class PlaybackHistoryService {
   // --- Subscriptions ---
   StreamSubscription? _positionSubscription;
   StreamSubscription? _trackSubscription;
+  StreamSubscription? _playerStateSubscription;
   Timer? _checkpointTimer;
+  AudioPlayerService? _playerService;
 
   // --- 历史更新通知 ---
   final StreamController<int?> _historyUpdatedController =
@@ -81,9 +92,13 @@ class PlaybackHistoryService {
   /// 用于从 API 获取 Work 对象的回调（由外部注入，避免服务层直接依赖 API）
   Future<Work> Function(int workId)? onFetchWork;
 
+  static bool _playingReady(PlayerState state) =>
+      state.playing && state.processingState == ProcessingState.ready;
+
   /// 绑定播放器服务，启动监听
   void attachPlayer(AudioPlayerService playerService) {
     detach(); // 先清理旧监听
+    _playerService = playerService;
     final generation = ++_attachmentGeneration;
 
     // 监听轨道变化
@@ -94,6 +109,8 @@ class PlaybackHistoryService {
           playlistIndex: playerService.currentIndex,
           playlistTotal: playerService.queue.length,
           positionMs: playerService.position.inMilliseconds,
+          playingReady: _playingReady(playerService.playerState),
+          observedAt: _now(),
         );
         unawaited(
           _enqueueOperation(() async {
@@ -104,6 +121,29 @@ class PlaybackHistoryService {
       }
     });
 
+    _playerStateSubscription = playerService.playerStateStream.listen((state) {
+      final track = playerService.currentTrack;
+      if (track?.workId == null) return;
+      final observedAt = _now();
+      final positionMs = playerService.position.inMilliseconds;
+      unawaited(
+        _enqueueOperation(() async {
+          if (generation != _attachmentGeneration) return;
+          if (!identical(track, _currentTrack)) return;
+          final playing = _playingReady(state);
+          if (playing != _isPlaying) {
+            _isPlaying = playing;
+            _lastPlayedTime = observedAt;
+            _lastKnownPositionMs = positionMs;
+            _dirty = true;
+            await _persistNow(
+              playing ? FlushReason.trackChanged : FlushReason.paused,
+            );
+          }
+        }),
+      );
+    });
+
     // 启动 5 秒 checkpoint 定时器
     _checkpointTimer = Timer.periodic(const Duration(seconds: 5), (_) {
       _onCheckpointTick(playerService);
@@ -112,16 +152,23 @@ class PlaybackHistoryService {
 
   /// 周期性 checkpoint: 只在 playing 且 position 真正推进时触发
   void _onCheckpointTick(AudioPlayerService playerService) {
-    if (!playerService.playing) return;
+    if (playerService.isTrackLoading ||
+        !_playingReady(playerService.playerState)) {
+      return;
+    }
     final positionMs = playerService.position.inMilliseconds;
+    final track = playerService.currentTrack;
+    final observedAt = _now();
     unawaited(
       _enqueueOperation(() async {
-        if (_currentWorkId == null || _currentWork == null) return;
+        if (_currentWork == null || !identical(track, _currentTrack)) return;
 
         // 与上次持久化位置差值不足 3 秒则不写
         if ((positionMs - _lastPersistedPositionMs).abs() < 3000) return;
 
         _lastKnownPositionMs = positionMs;
+        _lastPlayedTime = observedAt;
+        _isPlaying = true;
         _dirty = true;
         await _persistNow(FlushReason.checkpoint);
       }),
@@ -141,20 +188,22 @@ class PlaybackHistoryService {
 
     // 更新会话 snapshot
     final track = snapshot.track;
+    if (_currentWorkId != track.workId) _lastPlayedTime = null;
     _currentTrack = track;
     _currentWorkId = track.workId;
     _playlistIndex = snapshot.playlistIndex;
     _playlistTotal = snapshot.playlistTotal;
     _lastKnownPositionMs = snapshot.positionMs;
-    _lastPersistedPositionMs = 0;
-    _dirty = true;
+    _lastPersistedPositionMs = snapshot.positionMs;
+    _isPlaying = snapshot.playingReady;
+    _dirty = snapshot.playingReady;
+    if (snapshot.playingReady) _lastPlayedTime = snapshot.observedAt;
 
     // 获取 Work 数据
     await _ensureWork(track.workId!);
     if (generation != _attachmentGeneration) return;
 
-    // 新轨道立即写一次
-    if (_currentWork != null) {
+    if (_currentWork != null && snapshot.playingReady) {
       await _persistNow(FlushReason.trackChanged);
     }
   }
@@ -169,6 +218,7 @@ class PlaybackHistoryService {
     final dbRecord = await _store.getByWorkId(workId);
     if (dbRecord != null) {
       _currentWork = dbRecord.work;
+      _lastPlayedTime ??= dbRecord.lastPlayedTime;
       return;
     }
 
@@ -187,43 +237,58 @@ class PlaybackHistoryService {
   // 公共 API：由外部在关键事件时调用
   // ==========================================================================
 
+  /// 离线播放也能从本地作品信息恢复音轨和进度。
+  Future<bool> updateCurrentWork(Work work) async {
+    final track = _playerService?.currentTrack;
+    if (track?.workId != work.id) return false;
+    await _enqueueOperation(() async {
+      if (!identical(track, _currentTrack)) return;
+      if (_isPlaying && _currentWork != work) _dirty = true;
+      _currentWork = work;
+      await _persistNow(FlushReason.trackChanged);
+    });
+    return true;
+  }
+
   /// seek 提交后调用，立即落盘
-  Future<void> onSeekCommitted(Duration position) =>
-      _enqueueOperation(() async {
-        _lastKnownPositionMs = position.inMilliseconds;
-        _dirty = true;
-        await _persistNow(FlushReason.seekCommitted);
-      });
+  Future<void> onSeekCommitted(Duration position) {
+    final track = _playerService?.currentTrack;
+    final observedAt = _now();
+    return _enqueueOperation(() async {
+      if (_playerService != null && !identical(track, _currentTrack)) return;
+      if (_isPlaying) _lastPlayedTime = observedAt;
+      _lastKnownPositionMs = position.inMilliseconds;
+      _dirty = true;
+      await _persistNow(FlushReason.seekCommitted);
+    });
+  }
 
   /// 暂停时调用
-  Future<void> onPaused() {
-    final positionMs = AudioPlayerService.instance.position.inMilliseconds;
-    return _enqueueOperation(() async {
-      _lastKnownPositionMs = positionMs;
-      _dirty = true;
-      await _persistNow(FlushReason.paused);
-    });
-  }
+  Future<void> onPaused() => flushNow(reason: FlushReason.paused);
 
   /// 停止时调用
-  Future<void> onStopped() {
-    final positionMs = AudioPlayerService.instance.position.inMilliseconds;
-    return _enqueueOperation(() async {
-      _lastKnownPositionMs = positionMs;
-      _dirty = true;
-      await _persistNow(FlushReason.stopped);
-    });
-  }
+  Future<void> onStopped() => flushNow(reason: FlushReason.stopped);
 
-  /// 应用进入后台时调用
+  /// 在入队前读取播放器状态，避免切歌后保存下一首的位置。
   Future<void> flushNow({FlushReason reason = FlushReason.appBackground}) {
+    final player = _playerService;
+    if (player == null || player.isTrackLoading) return Future.value();
+    final track = player.currentTrack;
+    final positionMs = player.position.inMilliseconds;
+    final playing = _playingReady(player.playerState);
+    final observedAt = _now();
     return _enqueueOperation(() async {
-      if (_currentWorkId == null || _currentWork == null) return;
-
-      _lastKnownPositionMs =
-          AudioPlayerService.instance.position.inMilliseconds;
-      _dirty = true;
-      await _persistNow(reason);
+      if (!identical(track, _currentTrack)) return;
+      final stopping =
+          reason == FlushReason.paused || reason == FlushReason.stopped;
+      if (_isPlaying && (playing || stopping)) {
+        _lastPlayedTime = observedAt;
+        _dirty = true;
+      }
+      if (stopping) _isPlaying = false;
+      if (positionMs != _lastKnownPositionMs) _dirty = true;
+      _lastKnownPositionMs = positionMs;
+      if (_dirty) await _persistNow(reason);
     });
   }
 
@@ -234,11 +299,12 @@ class PlaybackHistoryService {
   Future<void> _persistNow(FlushReason reason) async {
     if (!_dirty || _currentWork == null) return;
 
-    final now = DateTime.now();
+    final lastPlayedTime = _lastPlayedTime;
+    if (lastPlayedTime == null) return;
 
     final record = HistoryRecord(
       work: _currentWork!,
-      lastPlayedTime: now,
+      lastPlayedTime: lastPlayedTime,
       lastTrack: _currentTrack,
       lastPositionMs: _lastKnownPositionMs,
       playlistIndex: _playlistIndex,
@@ -275,6 +341,9 @@ class PlaybackHistoryService {
     _positionSubscription = null;
     _trackSubscription?.cancel();
     _trackSubscription = null;
+    _playerStateSubscription?.cancel();
+    _playerStateSubscription = null;
+    _playerService = null;
     _checkpointTimer?.cancel();
     _checkpointTimer = null;
   }
@@ -295,9 +364,14 @@ class PlaybackHistoryService {
   // ==========================================================================
 
   /// 仅用于测试：重置单例
-  static void resetForTest({PlaybackHistoryStore? store}) {
+  static void resetForTest({
+    PlaybackHistoryStore? store,
+    DateTime Function()? now,
+  }) {
     _instance?.detach();
-    _instance = store == null ? null : PlaybackHistoryService._(store: store);
+    _instance = store == null
+        ? null
+        : PlaybackHistoryService._(store: store, now: now);
   }
 
   /// 仅用于测试：获取当前 session 状态
@@ -314,12 +388,15 @@ class PlaybackHistoryService {
     required Work work,
     AudioTrack? track,
     int positionMs = 0,
+    DateTime? lastPlayedTime,
   }) {
     _currentWorkId = workId;
     _currentWork = work;
     _currentTrack = track;
     _lastKnownPositionMs = positionMs;
     _lastPersistedPositionMs = 0;
+    _lastPlayedTime = lastPlayedTime;
+    _isPlaying = false;
     _dirty = false;
   }
 }

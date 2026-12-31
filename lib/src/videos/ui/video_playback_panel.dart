@@ -663,6 +663,8 @@ class _VideoPlaybackPanelState extends State<VideoPlaybackPanel>
   String? _pendingLoadVideoId;
   String? _loadedVideoId;
   String? _historyVideoId;
+  DateTime? _lastPlayedAt;
+  Duration _lastSnapshotPosition = Duration.zero;
   Map<String, Object?> _loadedHistoryDetails = const {};
   ({String videoId, Duration position})? _pendingSourcePosition;
   Duration? _seekPreview;
@@ -1232,7 +1234,10 @@ class _VideoPlaybackPanelState extends State<VideoPlaybackPanel>
             : sourceHistoryDetails;
       }
       if (!_isLoadCurrent(generation)) return;
-      if (_historyVideoId != sourceVideoId) _historyVideoId = null;
+      if (_historyVideoId != sourceVideoId) {
+        _historyVideoId = null;
+        _lastPlayedAt = null;
+      }
       _sourceLoaded = true;
       if (firstSourceLoad &&
           pauseGeneration == _pauseGeneration &&
@@ -2163,9 +2168,17 @@ class _VideoPlaybackPanelState extends State<VideoPlaybackPanel>
   void _onSnapshotChanged() {
     if (_disposed || !mounted) return;
     final snapshot = _session.snapshot.value;
-    if (_sourceLoaded && snapshot.playing) {
-      _historyVideoId = widget.videoId;
+    if (_sourceLoaded && snapshot.error == null) {
+      final playing = snapshot.playing && !snapshot.buffering;
+      final wasPlaying = _lastPlaying && !_lastBuffering;
+      if (playing) _historyVideoId = widget.videoId;
+      if ((playing &&
+              (!wasPlaying || snapshot.position != _lastSnapshotPosition)) ||
+          (!snapshot.playing && wasPlaying)) {
+        _lastPlayedAt = DateTime.now();
+      }
     }
+    _lastSnapshotPosition = snapshot.position;
     final pendingSeek = _pendingSeekPosition;
     final positionConfirmed =
         pendingSeek != null &&
@@ -2174,6 +2187,10 @@ class _VideoPlaybackPanelState extends State<VideoPlaybackPanel>
             ? snapshot.position >= pendingSeek
             : snapshot.position < _pendingSeekBasePosition);
     if (pendingSeek != null && (snapshot.error != null || positionConfirmed)) {
+      if (positionConfirmed && snapshot.error == null) {
+        _pendingLoadPosition = null;
+        _pendingLoadVideoId = null;
+      }
       _clearPendingSeek();
     }
     if (snapshot.playing != _lastPlaying) {
@@ -2444,7 +2461,12 @@ class _VideoPlaybackPanelState extends State<VideoPlaybackPanel>
         : widget.videoId;
     if (videoId == null || _historyVideoId != videoId) return;
 
-    final snapshotPosition = _session.snapshot.value.position;
+    final snapshot = _session.snapshot.value;
+    if (snapshot.playing && !snapshot.buffering && snapshot.error == null) {
+      _lastPlayedAt = DateTime.now();
+    }
+    final playedAt = _lastPlayedAt;
+    final snapshotPosition = snapshot.position;
     final Duration position;
     final Map<String, Object?> details;
     if (widget.savePositionOnSourceChange) {
@@ -2469,6 +2491,7 @@ class _VideoPlaybackPanelState extends State<VideoPlaybackPanel>
         videoId,
         position,
         details: _historyDetailsForSave(details),
+        playedAt: playedAt,
       );
     } catch (error) {
       LogService.instance.error(

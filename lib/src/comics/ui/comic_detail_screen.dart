@@ -9,6 +9,7 @@ import '../../widgets/app_navigation_scope.dart';
 import '../../widgets/global_audio_player_wrapper.dart';
 import '../../widgets/scrollable_appbar.dart';
 import '../../widgets/metadata_search_chip.dart';
+import '../../widgets/media_source_menu.dart';
 import '../../widgets/cover_preview_dialog.dart';
 import '../../widgets/responsive_dialog.dart';
 import '../../widgets/sliver_tab_page_view.dart';
@@ -23,11 +24,12 @@ import '../../utils/system_ui_style.dart';
 import '../../services/log_service.dart';
 import '../../services/storage_service.dart';
 import 'comic_search_screen.dart';
+import 'comic_settings_screen.dart';
 import '../../utils/snackbar_util.dart';
 import '../comic_downloads.dart';
 import '../comic_models.dart';
-import '../comic_source.dart';
 import '../comic_providers.dart';
+import '../comic_source.dart';
 import '../eh_tag_translations.dart';
 import 'comic_widgets.dart';
 import 'comic_reader_screen.dart';
@@ -42,11 +44,13 @@ class ComicDetailScreen extends ConsumerStatefulWidget {
     this.downloadedOnly = false,
     this.initialCoverCacheWidth,
     this.initialCoverAspectRatio,
+    this.sourceComics = const {},
   });
   final Comic comic;
   final bool downloadedOnly;
   final int? initialCoverCacheWidth;
   final double? initialCoverAspectRatio;
+  final Map<String, Comic> sourceComics;
   @override
   ConsumerState<ComicDetailScreen> createState() => _ComicDetailScreenState();
 }
@@ -75,7 +79,10 @@ class _ComicDetailScreenState extends ConsumerState<ComicDetailScreen>
   bool _busy = false;
   Object? _favoriteError;
   bool? _favoriteRetryValue;
-  bool _favoriteRetryRequiresSource = false;
+  int? _favoriteRetrySettingsRevision;
+  bool _localFavoriteBusy = false;
+  Object? _localFavoriteError;
+  bool? _localFavoriteRetryValue;
   ComicProgress? _lastProgress;
   bool _progressReady = false;
   bool _readerOpen = false;
@@ -96,8 +103,16 @@ class _ComicDetailScreenState extends ConsumerState<ComicDetailScreen>
   int? _detailMotionTarget;
   int _detailMotionGeneration = 0;
   int? _detailTransitionSource;
+  bool _switchingSource = false;
+  int _sourceSwitchGeneration = 0;
   Comic get _readyComic => _comic.withChapters(_chapters);
-  bool get _isFavorite => _localFavorite || _remoteFavorite == true;
+  Comic get _favoriteLookupComic =>
+      _readyComic.withSourceAuthors(widget.sourceComics.values);
+
+  Iterable<Comic> get _compatibleFavoriteSources {
+    final lookup = _favoriteLookupComic;
+    return widget.sourceComics.values.where(lookup.hasCompatibleAuthors);
+  }
 
   static bool? _sourceFavorite(Comic comic) {
     if (comic.extra['favoriteId'] != null) return true;
@@ -146,8 +161,9 @@ class _ComicDetailScreenState extends ConsumerState<ComicDetailScreen>
       await _initialContentReady.future;
       if (!mounted) return;
       final saved = fallback ?? _downloadedComic(downloads);
+      final previousFavoriteId = _comic.localFavoriteId;
       setState(() {
-        final cached = saved ?? widget.comic;
+        final cached = (saved ?? widget.comic).withFallbackAuthors(_comic);
         final extra = {...cached.extra};
         if (_remoteFavorite != null) {
           extra['isFavorite'] = _remoteFavorite;
@@ -157,7 +173,15 @@ class _ComicDetailScreenState extends ConsumerState<ComicDetailScreen>
             extra['favoriteId'] = _comic.extra['favoriteId'];
           }
         }
-        _comic = Comic.fromJson({...cached.toJson(), 'extra': extra});
+        _comic = Comic.fromJson({
+          ...cached.toJson(),
+          if (cached.favoriteTitle == null && _comic.favoriteTitle != null)
+            'title': _comic.title,
+          'extra': extra,
+        });
+        if (_comic.localFavoriteId != previousFavoriteId) {
+          _favoriteReady = false;
+        }
         _chapters = saved?.chapters ?? [];
         if (_favoriteVersion == favoriteVersion) {
           _remoteFavorite = _sourceFavorite(_comic);
@@ -167,6 +191,9 @@ class _ComicDetailScreenState extends ConsumerState<ComicDetailScreen>
           _chaptersLoading = false;
         }
       });
+      if (_comic.localFavoriteId != previousFavoriteId) {
+        unawaited(_refreshFavorite());
+      }
       if (widget.downloadedOnly) {
         _logTiming('metadata complete');
         _logTiming('chapters complete');
@@ -211,10 +238,17 @@ class _ComicDetailScreenState extends ConsumerState<ComicDetailScreen>
     if (!mounted || generation != _metadataGeneration) return;
     try {
       if (response != null) {
+        final previousFavoriteTitle = _comic.favoriteTitle;
+        final previousFavoriteId = _comic.localFavoriteId;
         final updated = Comic.fromJson({
           ...response.toJson(),
+          if (response.favoriteTitle == null && previousFavoriteTitle != null)
+            'title': _comic.title,
           'extra': {
             ...response.extra,
+            if (response.favoriteAuthorKey == null &&
+                _comic.favoriteAuthorKey != null)
+              'authors': _comic.authors,
             if (response.cover == _comic.cover &&
                 _comic.extra['localCover'] != null)
               'localCover': _comic.extra['localCover'],
@@ -222,6 +256,7 @@ class _ComicDetailScreenState extends ConsumerState<ComicDetailScreen>
                 _comic.extra['isFavorite'] == true)
               'isFavorite': true,
             if (response.extra['favoriteId'] == null &&
+                response.extra['isFavorite'] != false &&
                 _comic.extra['favoriteId'] != null)
               'favoriteId': _comic.extra['favoriteId'],
             if (response.coverDate == null && _comic.coverDate != null)
@@ -234,12 +269,24 @@ class _ComicDetailScreenState extends ConsumerState<ComicDetailScreen>
         });
         setState(() {
           _comic = updated;
+          if (_comic.localFavoriteId != previousFavoriteId) {
+            _favoriteReady = false;
+          }
           if (_favoriteVersion == favoriteVersion) {
             _remoteFavorite = _sourceFavorite(updated);
           } else {
             _comic = _withSourceFavorite(updated, _remoteFavorite == true);
           }
         });
+        if (_comic.localFavoriteId != previousFavoriteId) {
+          unawaited(_refreshFavorite());
+        }
+        if (_favoriteVersion == favoriteVersion && _remoteFavorite != null) {
+          ref
+                  .read(comicSourceFavoriteStateProvider(_comic.key).notifier)
+                  .state =
+              _remoteFavorite;
+        }
       } else {
         setState(() => _metadataError = loadError);
       }
@@ -291,6 +338,12 @@ class _ComicDetailScreenState extends ConsumerState<ComicDetailScreen>
   @override
   void initState() {
     super.initState();
+    _remoteFavorite =
+        ref.read(comicSourceFavoriteStateProvider(_comic.key)) ??
+        _remoteFavorite;
+    if (_remoteFavorite != null) {
+      _comic = _withSourceFavorite(_comic, _remoteFavorite!);
+    }
     _hasComments = ref
         .read(comicSourcesProvider)
         .firstWhere((source) => source.key == widget.comic.source)
@@ -335,15 +388,30 @@ class _ComicDetailScreenState extends ConsumerState<ComicDetailScreen>
 
   Future<void> _refreshFavorite() async {
     final generation = ++_favoriteGeneration;
+    final comic = _favoriteLookupComic;
+    final detail = _comic;
+    final listing = widget.comic.withFallbackAuthors(comic);
+    final library = ref.read(comicLibraryProvider);
     var favorite = false;
     try {
-      favorite = await ref.read(comicLibraryProvider).isFavorite(_comic);
-    } catch (_) {
-      // The source favorite marker still works if the local library is unavailable.
+      if (listing.favoriteTitle != null &&
+          widget.comic.localFavoriteId != detail.localFavoriteId &&
+          widget.comic.hasCompatibleAuthors(detail)) {
+        favorite = await library.rememberFavoriteSource(listing, detail);
+      }
+      if (!favorite) favorite = await library.isFavorite(comic);
+    } catch (error) {
+      if (!mounted || generation != _favoriteGeneration) return;
+      setState(() {
+        _localFavoriteError = error;
+        _favoriteReady = false;
+      });
+      return;
     }
     if (!mounted || generation != _favoriteGeneration) return;
     setState(() {
       _localFavorite = favorite;
+      if (!_favoriteReady) _localFavoriteError = null;
       _favoriteReady = true;
     });
   }
@@ -612,9 +680,12 @@ class _ComicDetailScreenState extends ConsumerState<ComicDetailScreen>
     required ComicChapter chapter,
     int? initialPage,
   }) async {
+    _sourceSwitchGeneration++;
+    if (_switchingSource) setState(() => _switchingSource = false);
     if (!_initialContentVisible || comic.chapters.isEmpty || _readerOpen) {
       return;
     }
+    final favoriteSources = _compatibleFavoriteSources.toList();
     _readerOpen = true;
     try {
       var progress = _lastProgress;
@@ -635,6 +706,7 @@ class _ComicDetailScreenState extends ConsumerState<ComicDetailScreen>
         builder: (_) => ComicReaderScreen(
           comic: comic,
           chapter: chapter,
+          favoriteSources: favoriteSources,
           initialPage:
               initialPage ??
               (progress?.chapterId == chapter.id ? progress!.page : 0),
@@ -651,24 +723,18 @@ class _ComicDetailScreenState extends ConsumerState<ComicDetailScreen>
     }
   }
 
-  Future<Comic?> _findRemoteFavorite(ComicSource source, Comic comic) async {
-    String? cursor;
-    do {
-      final page = await source.favorites(cursor: cursor);
-      final favorite = page.items
-          .where((item) => item.id == comic.id)
-          .firstOrNull;
-      if (favorite != null) return favorite;
-      cursor = page.next;
-    } while (cursor != null);
-    return null;
-  }
-
-  Future<void> _favorite(Comic comic, {bool? value}) async {
-    if (_busy || !_favoriteReady) return;
-    final favorite = value ?? !_isFavorite;
-    var requiresSource =
-        _favoriteRetryRequiresSource && favorite == _favoriteRetryValue;
+  Future<void> _favorite(
+    Comic comic, {
+    bool? value,
+    int? expectedSettingsRevision,
+  }) async {
+    if (_busy) return;
+    final settingsRevision = ref.read(comicSettingsRevisionProvider);
+    if (expectedSettingsRevision != null &&
+        expectedSettingsRevision != settingsRevision) {
+      return;
+    }
+    bool? favorite = value;
     setState(() {
       _busy = true;
       _favoriteError = null;
@@ -676,77 +742,52 @@ class _ComicDetailScreenState extends ConsumerState<ComicDetailScreen>
     try {
       final source = ref
           .read(comicSourcesProvider)
-          .firstWhere((s) => s.key == comic.source);
-      final library = ref.read(comicLibraryProvider);
-      final remoteFavoritesRevision = ref.read(
-        comicRemoteFavoritesRevisionProvider.notifier,
-      );
-      var sourceComic = comic;
-      final canWriteSource = source.hasRemoteFavorites && source.isLoggedIn;
-      if (requiresSource && !canWriteSource) {
+          .firstWhere((source) => source.key == comic.source);
+      if (!source.isLoggedIn) {
         throw ComicSourceException(
           S.of(context).comicLoginRequired,
           loginRequired: true,
         );
       }
-      var remoteFavorite = _remoteFavorite == true;
-      if (!favorite && canWriteSource && _remoteFavorite == null) {
-        requiresSource = true;
-        final existing = await _findRemoteFavorite(source, comic);
-        requiresSource = false;
-        remoteFavorite = existing != null;
+      var sourceComic = comic;
+      if (favorite == null && _remoteFavorite == null) {
+        final existing = await findComicSourceFavorite(source, comic);
+        if (!mounted ||
+            ref.read(comicSettingsRevisionProvider) != settingsRevision) {
+          return;
+        }
+        _remoteFavorite = existing != null;
         if (existing != null) {
           sourceComic = Comic.fromJson({
-            ...comic.toJson(),
-            'extra': {...comic.extra, ...existing.extra},
+            ..._readyComic.toJson(),
+            'extra': {..._readyComic.extra, ...existing.extra},
           });
+          setState(() => _comic = sourceComic);
+          ref.read(comicSourceFavoriteStateProvider(comic.key).notifier).state =
+              true;
+          return;
         }
-        if (mounted) {
-          setState(() {
-            _remoteFavorite = remoteFavorite;
-            _comic = _withSourceFavorite(_comic, remoteFavorite);
-          });
-        }
-        _favoriteVersion++;
       }
-      if (canWriteSource && remoteFavorite != favorite) {
-        requiresSource = true;
-        await source.setFavorite(sourceComic, favorite);
-        requiresSource = false;
-        remoteFavoritesRevision.state++;
-        _favoriteVersion++;
+      favorite ??= _remoteFavorite != true;
+      _favoriteVersion++;
+      await setComicSourceFavorite(ref, sourceComic, favorite);
+      if (!mounted ||
+          ref.read(comicSettingsRevisionProvider) != settingsRevision) {
+        return;
+      }
+      setState(() {
         _remoteFavorite = favorite;
-        if (mounted) {
-          setState(() => _comic = _withSourceFavorite(_comic, favorite));
-        }
-      }
-      if (!favorite && !canWriteSource && _remoteFavorite == true) {
-        _remoteFavorite = false;
-        if (mounted) {
-          setState(() => _comic = _withSourceFavorite(_comic, false));
-        }
-      }
-      final localComic = favorite && _remoteFavorite == true
-          ? _withSourceFavorite(_readyComic, true)
-          : _readyComic;
-      await library.favorite(localComic, favorite);
-      if (mounted) {
+        _comic = _withSourceFavorite(_comic, favorite!);
+        _favoriteRetryValue = null;
+        _favoriteRetrySettingsRevision = null;
+      });
+    } catch (error) {
+      if (mounted &&
+          ref.read(comicSettingsRevisionProvider) == settingsRevision) {
         setState(() {
-          _localFavorite = favorite;
-          _favoriteError = null;
-          _favoriteRetryValue = null;
-          _favoriteRetryRequiresSource = false;
-        });
-        if (favorite) {
-          SnackBarUtil.showSuccess(context, S.of(context).comicSaved);
-        }
-      }
-    } catch (e) {
-      if (mounted) {
-        setState(() {
-          _favoriteError = e;
+          _favoriteError = error;
           _favoriteRetryValue = favorite;
-          _favoriteRetryRequiresSource = requiresSource;
+          _favoriteRetrySettingsRevision = settingsRevision;
         });
       }
     } finally {
@@ -754,9 +795,163 @@ class _ComicDetailScreenState extends ConsumerState<ComicDetailScreen>
     }
   }
 
+  Future<void> _favoriteLocally(Comic comic, {bool? value}) async {
+    if (_localFavoriteBusy) return;
+    if (!_favoriteReady) {
+      setState(() => _localFavoriteError = null);
+      await _refreshFavorite();
+      return;
+    }
+    final favorite = value ?? !_localFavorite;
+    if (favorite && comic.favoriteTitle == null) return;
+    _favoriteGeneration++;
+    setState(() {
+      _localFavoriteBusy = true;
+      _localFavoriteError = null;
+    });
+    try {
+      await setComicLocalFavorite(
+        ref,
+        comic,
+        favorite,
+        sources: _compatibleFavoriteSources,
+      );
+      if (!mounted) return;
+      if (_comic.localFavoriteId != comic.localFavoriteId) {
+        await _refreshFavorite();
+        return;
+      }
+      setState(() {
+        _localFavorite = favorite;
+        _localFavoriteRetryValue = null;
+      });
+      if (favorite) SnackBarUtil.showSuccess(context, S.of(context).comicSaved);
+    } catch (error) {
+      if (mounted) {
+        setState(() {
+          _localFavoriteError = error;
+          _localFavoriteRetryValue = favorite;
+        });
+      }
+    } finally {
+      if (mounted) setState(() => _localFavoriteBusy = false);
+    }
+  }
+
   Future<void> _download(Comic comic) async {
     if (!_initialContentVisible) return;
     await downloadComicChapters(context, ref, comic);
+  }
+
+  Future<void> _switchSource(String sourceKey) async {
+    if (_switchingSource ||
+        _localFavoriteBusy ||
+        (!_favoriteReady && _localFavoriteError == null) ||
+        _readerOpen ||
+        sourceKey == _comic.source ||
+        _comic.favoriteTitle == null) {
+      return;
+    }
+    final comic = _readyComic;
+    var lookupComic = _favoriteLookupComic;
+    final target = ref
+        .read(enabledComicSourcesProvider)
+        .where((source) => source.key == sourceKey)
+        .firstOrNull;
+    if (target == null) return;
+    final generation = ++_sourceSwitchGeneration;
+    final settingsRevision = ref.read(comicSettingsRevisionProvider);
+    final route = ModalRoute.of(context);
+    bool isCurrent() =>
+        mounted &&
+        generation == _sourceSwitchGeneration &&
+        ref.read(comicSettingsRevisionProvider) == settingsRevision &&
+        _comic.key == comic.key &&
+        _comic.localFavoriteId == comic.localFavoriteId &&
+        !_readerOpen &&
+        !_localFavoriteBusy &&
+        route?.isCurrent != false;
+    final library = ref.read(comicLibraryProvider);
+    setState(() => _switchingSource = true);
+    Comic? match;
+    try {
+      if (_favoriteReady && _localFavorite) {
+        lookupComic = await library.withFavoriteAuthors(lookupComic);
+        if (!isCurrent()) return;
+      }
+      match = widget.sourceComics[sourceKey];
+      if (match != null && !lookupComic.hasCompatibleAuthors(match)) {
+        match = null;
+      }
+      if (match == null && _favoriteReady && _localFavorite) {
+        match = await library.favoriteSource(lookupComic, sourceKey);
+        if (!isCurrent()) return;
+      }
+      if (match != null) {
+        match = await target.verifyFavoriteAuthors(lookupComic, match);
+        if (!isCurrent()) return;
+      }
+      match ??= await target.findByTitle(lookupComic, isCurrent: isCurrent);
+      if (!isCurrent()) return;
+      if (match != null && _favoriteReady && _localFavorite) {
+        await library.rememberFavoriteSource(lookupComic, match);
+        if (!isCurrent()) return;
+      }
+    } catch (error) {
+      if (mounted && isCurrent()) {
+        final s = S.of(context);
+        if (error is ComicSourceException && error.loginRequired) {
+          SnackBarUtil.showFromSnackBar(
+            context,
+            SnackBar(
+              content: Text(s.comicLoginRequired),
+              action: SnackBarAction(
+                label: s.comicSettings,
+                onPressed: () {
+                  if (mounted) {
+                    Navigator.of(context).push(
+                      MaterialPageRoute(
+                        builder: (_) => const ComicSettingsScreen(),
+                      ),
+                    );
+                  }
+                },
+              ),
+            ),
+          );
+        } else {
+          SnackBarUtil.showError(context, s.workSourceLoadFailed(target.name));
+        }
+      }
+      return;
+    } finally {
+      if (mounted && generation == _sourceSwitchGeneration) {
+        setState(() => _switchingSource = false);
+      }
+    }
+    if (!mounted || !isCurrent()) return;
+    if (match == null) {
+      SnackBarUtil.showWarning(
+        context,
+        S.of(context).workSourceNotFound(target.name),
+      );
+      return;
+    }
+    final targetComic = match.withoutSourceFavorite();
+    final sourceComics = {
+      for (final entry in widget.sourceComics.entries)
+        if (lookupComic.hasCompatibleAuthors(entry.value))
+          entry.key: entry.value.withoutSourceFavorite(),
+      comic.source: comic.withoutSourceFavorite(),
+      targetComic.source: targetComic,
+    };
+    unawaited(
+      replaceWorkDetailRoute(
+        context,
+        builder: (_) =>
+            ComicDetailScreen(comic: targetComic, sourceComics: sourceComics),
+      ),
+    );
   }
 
   @override
@@ -770,11 +965,26 @@ class _ComicDetailScreenState extends ConsumerState<ComicDetailScreen>
       unawaited(_refreshProgress());
       unawaited(_refreshFavorite());
     });
-    ref.listen(comicRemoteFavoritesRevisionProvider, (_, __) {
-      if (!_busy && _remoteFavorite == false) {
+    ref.listen(comicSourceFavoriteStateProvider(_comic.key), (_, favorite) {
+      _favoriteVersion++;
+      setState(() {
+        _remoteFavorite = favorite;
+        _comic = favorite == null
+            ? _comic.withoutSourceFavorite()
+            : _withSourceFavorite(_comic, favorite);
+      });
+    });
+    ref.listen(comicSettingsRevisionProvider, (_, __) {
+      _sourceSwitchGeneration++;
+      _favoriteVersion++;
+      setState(() {
         _remoteFavorite = null;
-        _favoriteVersion++;
-      }
+        _comic = _comic.withoutSourceFavorite();
+        _favoriteError = null;
+        _favoriteRetryValue = null;
+        _favoriteRetrySettingsRevision = null;
+        _switchingSource = false;
+      });
     });
     ref.watch(comicSettingsRevisionProvider);
     final current = MediaQuery.of(context);
@@ -813,6 +1023,10 @@ class _ComicDetailScreenState extends ConsumerState<ComicDetailScreen>
 
   Widget _buildDetail(BuildContext context) {
     final s = S.of(context);
+    final source = ref
+        .read(comicSourcesProvider)
+        .firstWhere((source) => source.key == _comic.source);
+    final sourceFavorite = source.isLoggedIn ? _remoteFavorite : null;
     return GlobalAudioPlayerWrapper(
       child: Scaffold(
         appBar: ScrollableAppBar(
@@ -841,18 +1055,41 @@ class _ComicDetailScreenState extends ConsumerState<ComicDetailScreen>
                   ? null
                   : () => _download(_readyComic),
             ),
+            if (source.hasRemoteFavorites)
+              IconButton(
+                tooltip: sourceFavorite == null
+                    ? s.comicOnlineFavorites
+                    : sourceFavorite == true
+                    ? s.removeSourceFavorite
+                    : s.addSourceFavorite,
+                visualDensity: const VisualDensity(horizontal: -2),
+                icon: Icon(
+                  sourceFavorite == true
+                      ? Icons.bookmark
+                      : Icons.bookmark_add_outlined,
+                  color: sourceFavorite == true
+                      ? Theme.of(context).colorScheme.primary
+                      : null,
+                ),
+                onPressed: _busy ? null : () => _favorite(_readyComic),
+              ),
             IconButton(
-              tooltip: s.comicFavorites,
+              tooltip: _localFavorite
+                  ? s.removeLocalFavorite
+                  : s.addLocalFavorite,
               visualDensity: const VisualDensity(horizontal: -2),
               icon: Icon(
-                _isFavorite ? Icons.bookmark : Icons.bookmark_add_outlined,
-                color: _isFavorite
+                _localFavorite ? Icons.star : Icons.star_outline,
+                color: _localFavorite
                     ? Theme.of(context).colorScheme.primary
                     : null,
               ),
-              onPressed: _busy || !_favoriteReady
+              onPressed:
+                  _localFavoriteBusy ||
+                      !_favoriteReady ||
+                      (!_localFavorite && _comic.favoriteTitle == null)
                   ? null
-                  : () => _favorite(_readyComic),
+                  : () => _favoriteLocally(_readyComic),
             ),
           ],
         ),
@@ -864,9 +1101,16 @@ class _ComicDetailScreenState extends ConsumerState<ComicDetailScreen>
   Widget _buildBody(BuildContext context) {
     final s = S.of(context);
     final comic = _readyComic;
+    final favoriteRetryValue = _favoriteRetryValue;
+    final favoriteRetrySettingsRevision = _favoriteRetrySettingsRevision;
     final source = ref
         .read(comicSourcesProvider)
         .firstWhere((source) => source.key == comic.source);
+    final sources = {
+      for (final enabled in ref.watch(enabledComicSourcesProvider))
+        enabled.key: enabled.name,
+      source.key: source.name,
+    };
     final tagTranslations =
         comic.source == 'ehentai' &&
             Localizations.localeOf(context).languageCode == 'zh'
@@ -946,7 +1190,20 @@ class _ComicDetailScreenState extends ConsumerState<ComicDetailScreen>
           key: const ValueKey('comic-detail-info'),
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(source.name, style: infoStyle),
+            if (comic.favoriteTitle != null && sources.length > 1)
+              MediaSourceMenu<String>(
+                tooltip: s.switchComicSource,
+                current: comic.source,
+                sources: sources,
+                loading:
+                    _switchingSource ||
+                    _localFavoriteBusy ||
+                    (!_favoriteReady && _localFavoriteError == null) ||
+                    _readerOpen,
+                onSelected: (key) => unawaited(_switchSource(key)),
+              )
+            else
+              Text(source.name, style: infoStyle),
             if (comic.rating != null)
               Text('${s.ratingLabel}: ${comic.rating}', style: infoStyle),
             if (comic.extra['likes'] != null)
@@ -1226,14 +1483,27 @@ class _ComicDetailScreenState extends ConsumerState<ComicDetailScreen>
                           title,
                         ],
                         SizedBox(height: isLandscape ? 16 : 8),
-                        if (_busy)
+                        if (_busy || _localFavoriteBusy)
                           const RepaintBoundary(
                             child: LinearProgressIndicator(),
                           ),
                         if (_favoriteError != null)
                           _retryBanner(
                             _favoriteError!,
-                            () => _favorite(comic, value: _favoriteRetryValue),
+                            () => _favorite(
+                              comic,
+                              value: favoriteRetryValue,
+                              expectedSettingsRevision:
+                                  favoriteRetrySettingsRevision,
+                            ),
+                          ),
+                        if (_localFavoriteError != null)
+                          _retryBanner(
+                            _localFavoriteError!,
+                            () => _favoriteLocally(
+                              comic,
+                              value: _localFavoriteRetryValue,
+                            ),
                           ),
                         if (_metadataLoading)
                           const RepaintBoundary(
@@ -1243,7 +1513,9 @@ class _ComicDetailScreenState extends ConsumerState<ComicDetailScreen>
                           _retryBanner(_metadataError!, _loadMetadata),
                         if (isLandscape ||
                             _busy ||
+                            _localFavoriteBusy ||
                             _favoriteError != null ||
+                            _localFavoriteError != null ||
                             _metadataLoading ||
                             _metadataError != null)
                           const SizedBox(height: 16),
@@ -1481,7 +1753,16 @@ class _ComicDetailScreenState extends ConsumerState<ComicDetailScreen>
 
   Widget _retryBanner(Object error, VoidCallback retry) => MaterialBanner(
     content: Text('$error'),
-    actions: [TextButton(onPressed: retry, child: Text(S.of(context).retry))],
+    actions: [
+      if (error is ComicSourceException && error.loginRequired)
+        TextButton(
+          onPressed: () => Navigator.of(context).push(
+            MaterialPageRoute(builder: (_) => const ComicSettingsScreen()),
+          ),
+          child: Text(S.of(context).comicSettings),
+        ),
+      TextButton(onPressed: retry, child: Text(S.of(context).retry)),
+    ],
   );
 }
 

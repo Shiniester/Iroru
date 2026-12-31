@@ -13,6 +13,8 @@ _Avoid_: Player bar
 
 **App Tab Bar (应用标签栏)**:
 The primary app navigation containing Audio, Comics, Videos, and Settings.
+In landscape, the menu and search buttons sit above the tabs on the left.
+They act on the current page without switching tabs.
 Audio, Comics, and Videos each retain their browsing history when another entry
 is selected.
 _Avoid_: Player navigation, bottom menu
@@ -21,7 +23,9 @@ _Avoid_: Player navigation, bottom menu
 音声、漫画和视频下载共用的上级目录。三类下载共用「下载路径」设置。
 
 **Video Screen (视频页)**:
-The app page for browsing videos from a Video Source.
+The app page for browsing a Video Source, Local Videos, Video Downloads, Local
+History, and Local Favorites. The sidebar switches between these collections
+without adding a back step.
 _Avoid_: Video player, source website
 
 **Video Settings (视频设置)**:
@@ -195,9 +199,21 @@ The saved playback time used to resume a particular video.
 _Avoid_: Video Watch History, Reading Progress
 
 **Local History (本地历史)**:
-This device's most recent playback or reading position for each audio work,
-comic, or video, identified within its media type and source.
+This device's record of each work's Last Played Time or Last Read Time and
+its playback or reading position. Each work has one entry within its media
+type and source.
 _Avoid_: Video Watch History, Historical Playback Queue
+
+**Last Played Time (上次播放时间)**:
+The most recent moment an audio work or video actually played. If playback
+stays paused, closing the player leaves this time unchanged.
+_Avoid_: Video Resume Position
+
+**Last Read Time (上次阅读时间)**:
+The most recent moment the Comic Reader displayed a new page of a comic.
+The first page shown on opening a chapter counts, even when resuming on the
+same page.
+_Avoid_: Reading Progress
 
 **Video Download (视频下载)**:
 A saved copy of a video for playback without access to its Video Source.
@@ -221,8 +237,9 @@ adjustable volume.
 
 **Audio Screen (音声页)**:
 The app page that contains the Works Home Page and the user's online marks,
-history, playlists, downloads, and subtitle library pages. A fixed header shows
-the menu button, current page name, and an entry to the scoped search screen.
+Local Favorites, history, playlists, downloads, and subtitle library. In portrait,
+a fixed header shows the menu button, current page name, and search entry.
+In landscape, the sidebar identifies the current page.
 The sidebar separates source-account entries, including sign-in, from public
 browsing and local collections. The current page's options appear beneath its
 entry, with shared browsing options in a separate group; swiping right across
@@ -288,9 +305,10 @@ _Avoid_: scoped search
 
 **Scoped Search (范围搜索)**:
 The shared search interface opened from a library page. Its results are limited
-to that page's complete collection, such as an audio online-mark state, history,
-playlists, or completed downloads; comic favorites; or video downloads. The
-collection remains the search scope until the search closes.
+to that page's complete collection. Examples include audio Local Favorites,
+online marks, history, playlists, completed downloads, comic favorites, and the
+Video Screen's downloads, Local History, and Local Favorites. The collection
+remains the search scope until the search closes.
 _Avoid_: global works search
 
 **Audio Search Catalog (音声搜索目录)**:
@@ -701,10 +719,10 @@ _避免_：应用配色、全局主题
 
 
 **Comic Screen (漫画页)**:
-The app page containing the Comic Home Page, favorites, history, and downloads,
-with the same header and sidebar behavior as the Audio Screen. Its selected
-Favorites entry shows the Local Favorite and Source Favorite choices, while
-Comic Collection Layout remains shared across pages.
+The app page containing the Comic Home Page, favorites, history, and downloads.
+The menu and search entry appear in the same places as on the Audio Screen.
+Selecting Favorites in the sidebar reveals Local Favorite and Source Favorite.
+All pages share the Comic Collection Layout.
 _Avoid_: Works Home Tab, discovery page
 
 **Comic Settings (漫画设置)**:
@@ -791,13 +809,22 @@ A source-provided classification of a comic. A translated name refers to the
 same Comic Tag; searches use the name supplied by the Comic Source.
 
 **Local Favorite (本地收藏)**:
-A comic saved in the device's comic database, independent of all accounts.
-_Avoid_: downloaded comic
+An audio work, comic, or video saved on this device independently of accounts.
+Each media type has one list across sources. The star changes only this list.
+Audio releases with the same catalog code share a star across sources. Opening
+an audio favorite online prefers ASMR.ONE when an exact match is available.
+Online videos with the same catalog number share one entry. It opens the
+source used to save the video. Comics with the same title and authors share
+one entry across sources. When either source omits the authors, the title
+alone determines the match. Matching ignores author order, case and extra
+whitespace but keeps volume and edition labels. The most recently saved
+comic opens by default.
+Switching sources in details leaves the browsing source unchanged.
+_Avoid_: download, Source Favorite
 
 **Source Favorite (源站收藏)**:
-A comic saved by a signed-in source account. The main favorite action prefers
-this destination when supported, then also saves a Local Favorite. A failed
-source write requires retry and does not silently become a Local Favorite.
+A comic saved by a signed-in source account. The bookmark changes only the
+source account's collection. The reader offers separate local and source actions.
 _Avoid_: synchronized local favorite
 
 **Reading Progress (阅读进度)**:

@@ -61,6 +61,7 @@ class VideoLibrary extends ChangeNotifier {
     String videoId,
     Duration position, {
     Map<String, Object?> details = const {},
+    DateTime? playedAt,
   }) async {
     await initialize();
     final milliseconds = position.inMilliseconds < 0
@@ -69,12 +70,17 @@ class VideoLibrary extends ChangeNotifier {
     await _queueWrite(() async {
       final previous = _pendingEntries[videoId] ?? _entries[videoId];
       final savedDetails = {...?previous?.details, ...details};
+      var updatedAt = playedAt ?? previous?.updatedAt ?? DateTime.now();
+      if (previous != null && updatedAt.isBefore(previous.updatedAt)) {
+        updatedAt = previous.updatedAt;
+      }
       if (previous?.position != milliseconds ||
+          previous?.updatedAt != updatedAt ||
           !mapEquals(previous?.details, savedDetails)) {
         _pendingEntries[videoId] = LocalHistoryEntry(
           id: videoId,
           position: milliseconds,
-          updatedAt: DateTime.now(),
+          updatedAt: updatedAt,
           details: savedDetails,
         );
       }

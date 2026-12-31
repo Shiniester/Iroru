@@ -43,6 +43,8 @@ import '../widgets/work_detail/work_extra_sections.dart';
 import '../widgets/work_detail/work_cover_frame.dart';
 import '../widgets/work_detail/work_detail_responsive_layout.dart';
 import '../widgets/work_detail/work_detail_error_banner.dart';
+import '../widgets/work_detail/work_local_favorite_button.dart';
+import '../widgets/work_detail/work_source_menu.dart';
 import '../widgets/work_detail/work_progress_action_button.dart';
 import '../providers/automatic_work_marking_provider.dart';
 import '../widgets/work_detail_route_readiness.dart';
@@ -55,11 +57,13 @@ final workDetailCoverCacheProvider = Provider(
 
 class WorkDetailScreen extends ConsumerStatefulWidget {
   final Work work;
+  final Work? alternateWork;
   final ImageProvider<Object>? initialCoverImageProvider;
 
   const WorkDetailScreen({
     super.key,
     required this.work,
+    this.alternateWork,
     this.initialCoverImageProvider,
   });
 
@@ -864,6 +868,8 @@ class _WorkDetailScreenState extends ConsumerState<WorkDetailScreen> {
         response.containsKey('translation_info') ||
         response.containsKey('language_editions');
     return responseWork.copyWith(
+      sourceId: responseWork.sourceId ?? currentWork.sourceId,
+      sourceUrl: responseWork.sourceUrl ?? currentWork.sourceUrl,
       circleId: response.containsKey('circle_id') ? null : currentWork.circleId,
       name: response.containsKey('name') ? null : currentWork.name,
       vas: response.containsKey('vas') ? null : currentWork.vas,
@@ -940,12 +946,6 @@ class _WorkDetailScreenState extends ConsumerState<WorkDetailScreen> {
     final isOfficialServer = ServerUtils.isOfficialServer(
       ref.watch(authProvider.select((state) => state.host)),
     );
-    final showExternalLinks = ref.watch(
-      workDetailDisplayProvider.select(
-        (settings) => settings.showExternalLinks,
-      ),
-    );
-
     return GlobalAudioPlayerWrapper(
       child: Scaffold(
         floatingActionButton: const DownloadFab(),
@@ -1006,20 +1006,13 @@ class _WorkDetailScreenState extends ConsumerState<WorkDetailScreen> {
                   },
                 ),
               ),
-            if (showExternalLinks)
-              ListenableBuilder(
-                listenable: _metadataChanges,
-                builder: (context, _) {
-                  final sourceUrl = _currentWork.sourceUrl;
-                  if (sourceUrl == null) return const SizedBox.shrink();
-                  return IconButton(
-                    icon: const Icon(Icons.open_in_new),
-                    tooltip: S.of(context).openInBrowser,
-                    visualDensity: const VisualDensity(horizontal: -2),
-                    onPressed: () => _openSourceUrl(sourceUrl),
-                  );
-                },
+            ListenableBuilder(
+              listenable: _metadataChanges,
+              builder: (context, _) => WorkLocalFavoriteButton(
+                work: _currentWork,
+                ready: _deferredContentReady,
               ),
+            ),
           ],
         ),
         body: _buildBody(),
@@ -1154,8 +1147,17 @@ class _WorkDetailScreenState extends ConsumerState<WorkDetailScreen> {
         Consumer(
           builder: (context, ref, _) {
             final displaySettings = ref.watch(workDetailDisplayProvider);
+            final sourceUrl = work.sourceUrl;
             return WorkTitleHeader(
               title: work.title,
+              trailing: displaySettings.showExternalLinks && sourceUrl != null
+                  ? IconButton(
+                      icon: const Icon(Icons.open_in_new),
+                      tooltip: S.of(context).openInBrowser,
+                      visualDensity: const VisualDensity(horizontal: -2),
+                      onPressed: () => _openSourceUrl(sourceUrl),
+                    )
+                  : null,
               translatedTitle: _translatedTitle,
               showTranslation: _showTranslation,
               showTranslateButton: displaySettings.showTranslateButton,
@@ -1174,6 +1176,19 @@ class _WorkDetailScreenState extends ConsumerState<WorkDetailScreen> {
             final displaySettings = ref.watch(workDetailDisplayProvider);
             return WorkStatsSection(
               work: work,
+              sourceMenu: work.releaseCode == null
+                  ? null
+                  : WorkSourceMenu(
+                      work: work,
+                      alternateWork: widget.alternateWork,
+                      onSelected: (selected) => replaceWorkDetailRoute(
+                        context,
+                        builder: (_) => WorkDetailScreen(
+                          work: selected,
+                          alternateWork: work,
+                        ),
+                      ),
+                    ),
               currentRating: work.isJapaneseAsmr ? null : _currentRating,
               showRating: !work.isJapaneseAsmr && displaySettings.showRating,
               showPrice: displaySettings.showPrice,
@@ -1201,7 +1216,11 @@ class _WorkDetailScreenState extends ConsumerState<WorkDetailScreen> {
               pushWorkDetailRoute(
                 context,
                 builder: (context) => WorkDetailScreen(
-                  work: Work(id: edition.id, title: edition.title),
+                  work: Work(
+                    id: edition.id,
+                    title: edition.title,
+                    sourceId: edition.sourceId,
+                  ),
                 ),
               );
             },

@@ -4158,6 +4158,25 @@ class SZh extends S {
   String get librarySources => '来源';
 
   @override
+  String get switchWorkSource => '切换音声源';
+
+  @override
+  String get switchVideoSource => '切换视频源';
+
+  @override
+  String get switchComicSource => '切换漫画源';
+
+  @override
+  String workSourceNotFound(String source) {
+    return '未在 $source 找到这部作品。';
+  }
+
+  @override
+  String workSourceLoadFailed(String source) {
+    return '无法从 $source 加载这部作品，请重试。';
+  }
+
+  @override
   String get libraryAccount => '账号';
 
   @override
@@ -4183,6 +4202,30 @@ class SZh extends S {
 
   @override
   String get noLocalHistory => '暂无本地历史';
+
+  @override
+  String get localFavorites => '本地收藏';
+
+  @override
+  String get addLocalFavorite => '加入本地收藏';
+
+  @override
+  String get removeLocalFavorite => '取消本地收藏';
+
+  @override
+  String get addSourceFavorite => '加入源站收藏';
+
+  @override
+  String get removeSourceFavorite => '取消源站收藏';
+
+  @override
+  String get noLocalFavorites => '还没有本地收藏。点亮星标即可收藏。';
+
+  @override
+  String get localFavoritesLoadFailed => '读取本地收藏失败，请重试。';
+
+  @override
+  String get localFavoriteSaveFailed => '更新本地收藏失败，请重试。';
 
   @override
   String get libraryFavorites => '收藏';
@@ -9194,6 +9237,25 @@ class SZhHant extends SZh {
   String get librarySources => '來源';
 
   @override
+  String get switchWorkSource => '切換音聲來源';
+
+  @override
+  String get switchVideoSource => '切換影片來源';
+
+  @override
+  String get switchComicSource => '切換漫畫來源';
+
+  @override
+  String workSourceNotFound(String source) {
+    return '在 $source 找不到這部作品。';
+  }
+
+  @override
+  String workSourceLoadFailed(String source) {
+    return '無法從 $source 載入這部作品，請重試。';
+  }
+
+  @override
   String get libraryAccount => '帳號';
 
   @override
@@ -9219,6 +9281,30 @@ class SZhHant extends SZh {
 
   @override
   String get noLocalHistory => '暫無本機歷史';
+
+  @override
+  String get localFavorites => '本機收藏';
+
+  @override
+  String get addLocalFavorite => '加入本機收藏';
+
+  @override
+  String get removeLocalFavorite => '取消本機收藏';
+
+  @override
+  String get addSourceFavorite => '加入源站收藏';
+
+  @override
+  String get removeSourceFavorite => '取消源站收藏';
+
+  @override
+  String get noLocalFavorites => '還沒有本機收藏。點亮星號即可收藏。';
+
+  @override
+  String get localFavoritesLoadFailed => '讀取本機收藏失敗，請重試。';
+
+  @override
+  String get localFavoriteSaveFailed => '更新本機收藏失敗，請重試。';
 
   @override
   String get libraryFavorites => '收藏';
