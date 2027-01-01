@@ -20,6 +20,7 @@ class LocalSubtitleModelStore {
 
   final Dio _dio;
   final Directory? rootDirectory;
+  _ModelPreparation? _activePreparation;
 
   LocalSubtitleModelStore({Dio? dio, this.rootDirectory}) : _dio = dio ?? Dio();
 
@@ -28,7 +29,49 @@ class LocalSubtitleModelStore {
     required CancelToken cancelToken,
     required void Function(double) onProgress,
   }) async {
-    _throwIfCancelled(cancelToken);
+    while (true) {
+      _throwIfCancelled(cancelToken);
+      var shared = _activePreparation;
+      if (shared != null && shared.cancelToken.isCancelled) {
+        // The cancelled download still owns its .part files until cleanup ends.
+        await Future.any<void>([
+          shared.settled,
+          cancelToken.whenCancel.then<void>((error) => throw error),
+        ]);
+        continue;
+      }
+
+      if (shared == null) {
+        shared = _ModelPreparation();
+        _activePreparation = shared;
+        shared.future = _ensureReadyFiles(
+          cancelToken: shared.cancelToken,
+          onProgress: shared.reportProgress,
+        ).whenComplete(() => _activePreparation = null);
+      }
+
+      shared.listeners.add(onProgress);
+      try {
+        final progress = shared.latestProgress;
+        if (progress != null) onProgress(progress);
+        return await Future.any<String>([
+          shared.future,
+          cancelToken.whenCancel.then<String>((error) => throw error),
+        ]);
+      } finally {
+        shared.listeners.remove(onProgress);
+        if (shared.listeners.isEmpty && identical(_activePreparation, shared)) {
+          shared.cancelToken.cancel('All model preparation callers cancelled');
+          await shared.settled;
+        }
+      }
+    }
+  }
+
+  Future<String> _ensureReadyFiles({
+    required CancelToken cancelToken,
+    required void Function(double) onProgress,
+  }) async {
     final root = rootDirectory ?? await getApplicationSupportDirectory();
     final modelDirectory = Directory(
       p.join(root.path, 'local_audio_subtitles', 'haas_ja_v1_0_int8'),
@@ -85,5 +128,21 @@ class LocalSubtitleModelStore {
   static void _throwIfCancelled(CancelToken cancelToken) {
     final error = cancelToken.cancelError;
     if (error != null) throw error;
+  }
+}
+
+class _ModelPreparation {
+  final CancelToken cancelToken = CancelToken();
+  final List<void Function(double)> listeners = [];
+  late Future<String> future;
+  double? latestProgress;
+
+  Future<void> get settled => future.then<void>((_) {}, onError: (Object _) {});
+
+  void reportProgress(double progress) {
+    latestProgress = progress;
+    for (final listener in listeners.toList(growable: false)) {
+      listener(progress);
+    }
   }
 }

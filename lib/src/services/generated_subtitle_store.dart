@@ -18,6 +18,8 @@ class GeneratedSubtitleStore {
   static const relativeDirectory =
       '${SubtitleLibraryService.savedFolderName}/生成字幕';
 
+  static int _lastDirectoryId = 0;
+
   static String audioIdentity(AudioTrack track) {
     final hash = track.hash;
     if (hash != null && hash.isNotEmpty && !hash.startsWith('local:')) {
@@ -117,7 +119,10 @@ class GeneratedSubtitleStore {
     if (existing != null) return existing;
 
     final root = await SubtitleLibraryService.getSubtitleLibraryDirectory();
-    final directoryName = DateTime.now().microsecondsSinceEpoch.toString();
+    // Concurrent saves of identically named tracks can share a clock tick.
+    final now = DateTime.now().microsecondsSinceEpoch;
+    _lastDirectoryId = now > _lastDirectoryId ? now : _lastDirectoryId + 1;
+    final directoryName = _lastDirectoryId.toString();
     final title = DownloadFilePathService.safePathSegment(
       '${SubtitleLibraryService.removeAudioExtension(track.title)}.srt',
     );

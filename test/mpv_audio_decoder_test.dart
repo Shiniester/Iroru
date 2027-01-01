@@ -73,6 +73,29 @@ void main() {
     }
   }, skip: skipLibmpv);
 
+  test('parallel audio decoders keep their PCM streams separate', () async {
+    final directory = await Directory.systemTemp.createTemp('iroru-mpv-');
+    try {
+      Future<int> decode(int samples) async {
+        final file = await _writeWave(
+          directory,
+          fileName: '$samples.wav',
+          sampleCount: samples,
+        );
+        final decoder = MpvAudioDecoder.open(file.path);
+        try {
+          return (await decoder.read(16000)).length;
+        } finally {
+          await decoder.close();
+        }
+      }
+
+      expect(await Future.wait([decode(4000), decode(8000)]), [4000, 8000]);
+    } finally {
+      await directory.delete(recursive: true);
+    }
+  }, skip: skipLibmpv);
+
   test('opens successive pipe writers in a batch', () async {
     final directory = await Directory.systemTemp.createTemp('iroru-mpv-');
     try {

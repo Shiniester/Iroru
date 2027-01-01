@@ -62,9 +62,10 @@ class AudioSubtitleGenerationController
     GeneratedSubtitleTranslation translation,
   )?
   onTranslated;
-  bool _draining = false;
-  CancelToken? _activeToken;
-  String? _activeIdentity;
+
+  // Each transcription loads a separate native recognizer.
+  static const _maxConcurrentJobs = 2;
+  final _activeTokens = <String, CancelToken>{};
 
   void retryTranslation(String identity) {
     final job = state.where((job) => job.identity == identity).firstOrNull;
@@ -73,7 +74,7 @@ class AudioSubtitleGenerationController
       return;
     }
     _update(job!, AudioSubtitleGenerationStatus.queued, path: job.path);
-    if (!_draining) unawaited(_drain());
+    _schedule();
   }
 
   void enqueue(
@@ -113,22 +114,22 @@ class AudioSubtitleGenerationController
       }
     }
     state = List.unmodifiable(jobs);
-    if (!_draining) unawaited(_drain());
+    _schedule();
   }
 
   void cancel(String identity) {
-    if (_activeIdentity == identity) {
-      _activeToken?.cancel();
-      return;
-    }
     final job = state.where((job) => job.identity == identity).firstOrNull;
     if (job?.status == AudioSubtitleGenerationStatus.queued) {
       _update(job!, AudioSubtitleGenerationStatus.cancelled, path: job.path);
+    } else {
+      _activeTokens[identity]?.cancel();
     }
   }
 
   void cancelAll() {
-    _activeToken?.cancel();
+    for (final token in _activeTokens.values) {
+      token.cancel();
+    }
     state = List.unmodifiable([
       for (final job in state)
         if (job.status == AudioSubtitleGenerationStatus.queued)
@@ -165,88 +166,92 @@ class AudioSubtitleGenerationController
     ]);
   }
 
-  Future<void> _drain() async {
-    _draining = true;
+  void _schedule() {
+    while (mounted && _activeTokens.length < _maxConcurrentJobs) {
+      final job = state
+          .where(
+            (job) =>
+                job.status == AudioSubtitleGenerationStatus.queued &&
+                !_activeTokens.containsKey(job.identity),
+          )
+          .firstOrNull;
+      if (job == null) return;
+      final token = CancelToken();
+      _activeTokens[job.identity] = token;
+      unawaited(
+        _run(job, token).whenComplete(() {
+          _activeTokens.remove(job.identity);
+          _schedule();
+        }),
+      );
+    }
+  }
+
+  Future<void> _run(AudioSubtitleJob job, CancelToken token) async {
+    var stage = AudioSubtitleGenerationStatus.checking;
+    String? originalPath = job.path;
+    _update(job, stage, path: originalPath);
     try {
-      while (mounted) {
-        final job = state
-            .where((job) => job.status == AudioSubtitleGenerationStatus.queued)
-            .firstOrNull;
-        if (job == null) break;
-        final token = CancelToken();
-        _activeToken = token;
-        _activeIdentity = job.identity;
-        var stage = AudioSubtitleGenerationStatus.checking;
-        String? originalPath = job.path;
-        _update(job, stage, path: originalPath);
-        try {
-          if (originalPath == null) {
-            final result = await _runner(job.request, token, (
-              status,
-              progress,
-            ) {
-              stage = status;
-              _update(job, status, progress: progress);
-            });
-            originalPath = result.path;
-            if (token.isCancelled) throw token.cancelError!;
-            if (mounted && originalPath != null) {
-              await onCompleted?.call(job.request, originalPath);
-            }
-            if (result.status != AudioSubtitleGenerationStatus.completed ||
-                originalPath == null ||
-                translationRunner == null) {
-              _update(job, result.status, progress: 1, path: originalPath);
-              continue;
-            }
-          }
-          if (token.isCancelled) throw token.cancelError!;
-          stage = AudioSubtitleGenerationStatus.translating;
-          _update(job, stage, path: originalPath);
-          final translation = await Future.any([
-            translationRunner!(originalPath, token, (progress) {
-              if (!token.isCancelled) {
-                _update(job, stage, progress: progress, path: originalPath);
-              }
-            }),
-            token.whenCancel.then<GeneratedSubtitleTranslation>(
-              (error) => throw error,
-            ),
-          ]);
-          if (token.isCancelled) throw token.cancelError!;
-          if (mounted) {
-            await onTranslated?.call(job.request, originalPath, translation);
-          }
-          _update(
-            job,
-            AudioSubtitleGenerationStatus.completed,
-            progress: 1,
-            path: originalPath,
-          );
-        } catch (_) {
-          _update(
-            job,
-            token.isCancelled
-                ? AudioSubtitleGenerationStatus.cancelled
-                : stage == AudioSubtitleGenerationStatus.translating
-                ? AudioSubtitleGenerationStatus.translationFailed
-                : AudioSubtitleGenerationStatus.failed,
-            path: originalPath,
-            failureStage: stage,
-          );
-        } finally {
-          _activeToken = null;
-          _activeIdentity = null;
+      if (originalPath == null) {
+        final result = await _runner(job.request, token, (status, progress) {
+          if (token.isCancelled) return;
+          stage = status;
+          _update(job, status, progress: progress);
+        });
+        originalPath = result.path;
+        if (token.isCancelled) throw token.cancelError!;
+        if (mounted && originalPath != null) {
+          await onCompleted?.call(job.request, originalPath);
+        }
+        if (result.status != AudioSubtitleGenerationStatus.completed ||
+            originalPath == null ||
+            translationRunner == null) {
+          _update(job, result.status, progress: 1, path: originalPath);
+          return;
         }
       }
-    } finally {
-      _draining = false;
+      if (token.isCancelled) throw token.cancelError!;
+      stage = AudioSubtitleGenerationStatus.translating;
+      _update(job, stage, path: originalPath);
+      final translation = await Future.any([
+        translationRunner!(originalPath, token, (progress) {
+          if (!token.isCancelled) {
+            _update(job, stage, progress: progress, path: originalPath);
+          }
+        }),
+        token.whenCancel.then<GeneratedSubtitleTranslation>(
+          (error) => throw error,
+        ),
+      ]);
+      if (token.isCancelled) throw token.cancelError!;
+      if (mounted) {
+        await onTranslated?.call(job.request, originalPath, translation);
+      }
+      _update(
+        job,
+        AudioSubtitleGenerationStatus.completed,
+        progress: 1,
+        path: originalPath,
+      );
+    } catch (_) {
+      _update(
+        job,
+        token.isCancelled
+            ? AudioSubtitleGenerationStatus.cancelled
+            : stage == AudioSubtitleGenerationStatus.translating
+            ? AudioSubtitleGenerationStatus.translationFailed
+            : AudioSubtitleGenerationStatus.failed,
+        path: originalPath,
+        failureStage: stage,
+      );
     }
   }
 
   @override
   void dispose() {
-    _activeToken?.cancel();
+    for (final token in _activeTokens.values) {
+      token.cancel();
+    }
     super.dispose();
   }
 }

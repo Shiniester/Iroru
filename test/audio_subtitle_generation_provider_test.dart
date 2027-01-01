@@ -162,44 +162,53 @@ void main() {
   );
 
   test(
-    'cancelling translation retains original and ignores late results',
+    'other tracks finish while a translation waits and is then cancelled',
     () async {
       final request = _request('first', 'audio');
+      final second = _request('second', 'second');
+      final third = _request('third', 'third');
       final started = Completer<void>();
       final result = Completer<GeneratedSubtitleTranslation>();
-      var published = false;
+      const translated = GeneratedSubtitleTranslation(
+        targetLocale: Locale('en'),
+        original: [],
+        translated: [],
+      );
+      final published = <String>[];
       final controller = AudioSubtitleGenerationController(
-        (_, __, ___) async => (
+        (request, _, __) async => (
           status: AudioSubtitleGenerationStatus.completed,
-          path: '/original.srt',
+          path: '/${request.track.id}.srt',
         ),
-        translationRunner: (_, __, ___) {
+        translationRunner: (path, _, __) {
+          if (path != '/first.srt') return Future.value(translated);
           started.complete();
           return result.future;
         },
-        onTranslated: (_, __, ___) {
-          published = true;
-        },
+        onTranslated: (_, path, __) => published.add(path),
       );
       addTearDown(controller.dispose);
-      controller.enqueue([request]);
+      controller.enqueue([request, second, third]);
       await started.future;
+      await _waitForJob(
+        controller,
+        third.identity,
+        AudioSubtitleGenerationStatus.completed,
+      );
+      expect(
+        controller.state.first.status,
+        AudioSubtitleGenerationStatus.translating,
+      );
       controller.cancelAll();
       final job = await _waitForJob(
         controller,
         request.identity,
         AudioSubtitleGenerationStatus.cancelled,
       );
-      expect(job.path, '/original.srt');
-      result.complete(
-        const GeneratedSubtitleTranslation(
-          targetLocale: Locale('en'),
-          original: [],
-          translated: [],
-        ),
-      );
+      expect(job.path, '/first.srt');
+      result.complete(translated);
       await Future<void>.delayed(Duration.zero);
-      expect(published, isFalse);
+      expect(published, ['/second.srt', '/third.srt']);
     },
   );
 
@@ -376,12 +385,11 @@ void main() {
   );
 
   test(
-    'deduplicates, runs serially, continues after failure, and retries',
+    'runs two different tracks together, deduplicates, and retries failures',
     () async {
       final first = _request('first', 'shared-audio');
       final duplicate = _request('duplicate', 'shared-audio');
       final second = _request('second', 'other-audio');
-      final firstStarted = Completer<void>();
       final releaseFirst = Completer<void>();
       final calls = <AudioSubtitleRequest>[];
       final completed = <({AudioSubtitleRequest request, String path})>[];
@@ -389,7 +397,6 @@ void main() {
         (request, _, __) async {
           calls.add(request);
           if (calls.length == 1) {
-            firstStarted.complete();
             await releaseFirst.future;
             throw StateError('transcription failed');
           }
@@ -404,26 +411,31 @@ void main() {
       );
       addTearDown(controller.dispose);
 
-      controller.enqueue([first, duplicate, second]);
-      await firstStarted.future;
+      controller.enqueue([first]);
+      controller.enqueue([duplicate, second]);
 
-      expect(calls, [first]);
+      expect(calls, [first, second]);
       expect(controller.state, hasLength(2));
       expect(
         controller.state[0].status,
         AudioSubtitleGenerationStatus.checking,
       );
-      expect(controller.state[1].status, AudioSubtitleGenerationStatus.queued);
-
-      releaseFirst.complete();
       final secondJob = await _waitForJob(
         controller,
         second.identity,
         AudioSubtitleGenerationStatus.completed,
       );
 
-      expect(calls, [first, second]);
-      expect(controller.state[0].status, AudioSubtitleGenerationStatus.failed);
+      expect(
+        controller.state.first.status,
+        AudioSubtitleGenerationStatus.checking,
+      );
+      releaseFirst.complete();
+      await _waitForJob(
+        controller,
+        first.identity,
+        AudioSubtitleGenerationStatus.failed,
+      );
       expect(
         controller.state[0].failureStage,
         AudioSubtitleGenerationStatus.checking,
@@ -450,7 +462,6 @@ void main() {
     () async {
       final first = _request('first', 'first-audio');
       final second = _request('second', 'second-audio');
-      final secondStarted = Completer<void>();
       final releaseSecond = Completer<void>();
       final calls = <String>[];
       final controller = AudioSubtitleGenerationController((
@@ -461,89 +472,114 @@ void main() {
         calls.add(request.track.id);
         if (calls.length == 1) throw StateError('download failed');
         if (request == second) {
-          secondStarted.complete();
           await releaseSecond.future;
         }
         return (status: AudioSubtitleGenerationStatus.completed, path: null);
       });
       addTearDown(controller.dispose);
       controller.enqueue([first, second]);
-      await secondStarted.future;
+      await _waitForJob(
+        controller,
+        first.identity,
+        AudioSubtitleGenerationStatus.failed,
+      );
       controller.enqueue([first]);
       expect(controller.state, hasLength(2));
-      expect(
-        controller.state.last.status,
-        AudioSubtitleGenerationStatus.queued,
-      );
-      releaseSecond.complete();
       await _waitForJob(
         controller,
         first.identity,
         AudioSubtitleGenerationStatus.completed,
       );
       expect(calls, ['first', 'second', 'first']);
+      releaseSecond.complete();
+      await _waitForJob(
+        controller,
+        second.identity,
+        AudioSubtitleGenerationStatus.completed,
+      );
     },
   );
 
-  test('cancel marks queued work and cancels the active runner', () async {
-    final active = _request('active', 'active-audio');
-    final queued = _request('queued', 'queued-audio');
-    final started = Completer<void>();
-    final calls = <AudioSubtitleRequest>[];
-    CancelToken? activeToken;
-    final controller = AudioSubtitleGenerationController((
-      request,
-      cancelToken,
-      _,
-    ) async {
-      calls.add(request);
-      activeToken = cancelToken;
-      started.complete();
-      await cancelToken.whenCancel;
-      return (status: AudioSubtitleGenerationStatus.cancelled, path: null);
-    });
-    addTearDown(controller.dispose);
+  test(
+    'cancelling one job frees its slot without stopping the other',
+    () async {
+      final active = _request('active', 'active-audio');
+      final other = _request('other', 'other-audio');
+      final next = _request('next', 'next-audio');
+      final queued = _request('queued', 'queued-audio');
+      final tokens = <AudioSubtitleRequest, CancelToken>{};
+      final controller = AudioSubtitleGenerationController((
+        request,
+        cancelToken,
+        progress,
+      ) async {
+        tokens[request] = cancelToken;
+        progress(
+          AudioSubtitleGenerationStatus.transcribing,
+          request == other ? 0.7 : 0.2,
+        );
+        await cancelToken.whenCancel;
+        return (status: AudioSubtitleGenerationStatus.cancelled, path: null);
+      });
+      addTearDown(controller.dispose);
 
-    controller.enqueue([active, queued]);
-    await started.future;
+      controller.enqueue([active, other, next, queued]);
+      expect(tokens.keys, [active, other]);
+      expect(controller.state.map((job) => job.progress), [0.2, 0.7, 0, 0]);
+      expect(controller.state[2].status, AudioSubtitleGenerationStatus.queued);
 
-    controller.cancel(queued.identity);
-    controller.cancel(active.identity);
-    final activeJob = await _waitForJob(
-      controller,
-      active.identity,
-      AudioSubtitleGenerationStatus.cancelled,
-    );
+      controller.cancel(queued.identity);
+      controller.cancel(active.identity);
+      final activeJob = await _waitForJob(
+        controller,
+        active.identity,
+        AudioSubtitleGenerationStatus.cancelled,
+      );
 
-    expect(activeJob.status, AudioSubtitleGenerationStatus.cancelled);
-    expect(
-      controller.state
-          .singleWhere((job) => job.identity == queued.identity)
-          .status,
-      AudioSubtitleGenerationStatus.cancelled,
-    );
-    expect(activeToken!.isCancelled, isTrue);
-    expect(calls, [active]);
-  });
+      expect(activeJob.status, AudioSubtitleGenerationStatus.cancelled);
+      expect(
+        controller.state
+            .singleWhere((job) => job.identity == queued.identity)
+            .status,
+        AudioSubtitleGenerationStatus.cancelled,
+      );
+      await _waitForJob(
+        controller,
+        next.identity,
+        AudioSubtitleGenerationStatus.transcribing,
+      );
+      expect(tokens[active]!.isCancelled, isTrue);
+      expect(tokens[other]!.isCancelled, isFalse);
+      expect(controller.state[1].progress, 0.7);
+      expect(tokens.keys, [active, other, next]);
+    },
+  );
 
   test('cancelAll cancels active and queued jobs', () async {
     final active = _request('active', 'active-audio');
+    final other = _request('other', 'other-audio');
     final queued = _request('queued', 'queued-audio');
-    final started = Completer<void>();
+    final tokens = <CancelToken>[];
     final controller = AudioSubtitleGenerationController((
       _,
       cancelToken,
       __,
     ) async {
-      started.complete();
+      tokens.add(cancelToken);
       await cancelToken.whenCancel;
       return (status: AudioSubtitleGenerationStatus.cancelled, path: null);
     });
     addTearDown(controller.dispose);
 
-    controller.enqueue([active, queued]);
-    await started.future;
+    controller.enqueue([active, other, queued]);
     controller.cancelAll();
+    expect(tokens, hasLength(2));
+    expect(tokens.every((token) => token.isCancelled), isTrue);
+    await _waitForJob(
+      controller,
+      other.identity,
+      AudioSubtitleGenerationStatus.cancelled,
+    );
     await _waitForJob(
       controller,
       active.identity,
@@ -553,34 +589,30 @@ void main() {
     expect(controller.state.map((job) => job.status).toList(), [
       AudioSubtitleGenerationStatus.cancelled,
       AudioSubtitleGenerationStatus.cancelled,
+      AudioSubtitleGenerationStatus.cancelled,
     ]);
   });
 
-  test('dispose cancels the active runner token', () async {
-    final started = Completer<void>();
-    final runnerStopped = Completer<void>();
-    CancelToken? activeToken;
+  test('dispose stops both runners without starting queued work', () async {
+    final tokens = <CancelToken>[];
     final controller = AudioSubtitleGenerationController((
       _,
       cancelToken,
       __,
     ) async {
-      activeToken = cancelToken;
-      started.complete();
-      try {
-        await cancelToken.whenCancel;
-        throw cancelToken.cancelError!;
-      } finally {
-        runnerStopped.complete();
-      }
+      tokens.add(cancelToken);
+      throw await cancelToken.whenCancel;
     });
 
-    controller.enqueue([_request('active', 'active-audio')]);
-    await started.future;
+    controller.enqueue([
+      _request('first', 'first'),
+      _request('second', 'second'),
+      _request('queued', 'queued'),
+    ]);
     controller.dispose();
-
-    expect(activeToken!.isCancelled, isTrue);
-    await runnerStopped.future;
+    await pumpEventQueue();
+    expect(tokens, hasLength(2));
+    expect(tokens.every((token) => token.isCancelled), isTrue);
   });
 
   for (final action in ['keep playing', 'change tracks', 'choose subtitles']) {

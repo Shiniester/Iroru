@@ -52,11 +52,14 @@ void main() {
       );
       final c = a.copyWith(workId: 654321);
       try {
-        final aPath = await store.save(a, original, cancelToken: CancelToken());
-        final bPath = await store.save(b, other, cancelToken: CancelToken());
+        final (aPath, bPath) = await (
+          store.save(a, original, cancelToken: CancelToken()),
+          store.save(b, other, cancelToken: CancelToken()),
+        ).wait;
         final cPath = await store.save(c, other, cancelToken: CancelToken());
         expect({aPath, bPath, cPath}, hasLength(3));
         expect(await File(aPath).readAsString(), original);
+        expect(await File(bPath).readAsString(), other);
         final aTranslation = await store.saveTranslation(
           aPath,
           other,

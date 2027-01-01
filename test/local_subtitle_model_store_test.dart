@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -153,6 +154,72 @@ void main() {
     expect(files.any((entry) => entry.path.endsWith('.part')), isFalse);
     expect(adapter.requests, hasLength(1));
   });
+
+  test(
+    'concurrent callers share a download and cancel independently',
+    () async {
+      final adapter = _GatedDownloadAdapter();
+      final store = LocalSubtitleModelStore(
+        dio: Dio()..httpClientAdapter = adapter,
+        rootDirectory: temporaryDirectory,
+      );
+      final firstToken = CancelToken();
+      final secondToken = CancelToken();
+
+      final first = store.ensureReady(
+        cancelToken: firstToken,
+        onProgress: (_) {},
+      );
+      await adapter.firstRequestStarted.future;
+      final second = store.ensureReady(
+        cancelToken: secondToken,
+        onProgress: (_) {},
+      );
+
+      firstToken.cancel('first caller stopped');
+      await expectLater(first, throwsA(isA<DioException>()));
+      expect(adapter.underlyingCancelled.isCompleted, isFalse);
+
+      adapter.releaseFirst.complete();
+      final readyPath = await second;
+      expect(Directory(readyPath).listSync(), hasLength(5));
+      expect(adapter.requests, hasLength(5));
+      expect(adapter.underlyingCancelled.isCompleted, isFalse);
+    },
+  );
+
+  test('last caller cancellation cleans up and allows a retry', () async {
+    final adapter = _GatedDownloadAdapter();
+    final store = LocalSubtitleModelStore(
+      dio: Dio()..httpClientAdapter = adapter,
+      rootDirectory: temporaryDirectory,
+    );
+    final cancelToken = CancelToken();
+
+    final canceled = store.ensureReady(
+      cancelToken: cancelToken,
+      onProgress: (_) {},
+    );
+    await adapter.firstRequestStarted.future;
+    final stopped = expectLater(canceled, throwsA(isA<DioException>()));
+    cancelToken.cancel('only caller stopped');
+    await adapter.underlyingCancelled.future;
+    final retry = store.ensureReady(
+      cancelToken: CancelToken(),
+      onProgress: (_) {},
+    );
+    await stopped;
+    final readyPath = await retry;
+    expect(Directory(readyPath).listSync(), hasLength(5));
+    expect(adapter.requests, hasLength(6));
+
+    expect(
+      Directory(
+        readyPath,
+      ).listSync().any((entry) => entry.path.endsWith('.part')),
+      isFalse,
+    );
+  });
 }
 
 class _DownloadAdapter implements HttpClientAdapter {
@@ -174,6 +241,40 @@ class _DownloadAdapter implements HttpClientAdapter {
         type: DioExceptionType.connectionError,
         message: 'offline',
       );
+    }
+    return ResponseBody.fromString('model data', HttpStatus.ok);
+  }
+
+  @override
+  void close({bool force = false}) {}
+}
+
+class _GatedDownloadAdapter implements HttpClientAdapter {
+  final Completer<void> firstRequestStarted = Completer<void>();
+  final Completer<void> releaseFirst = Completer<void>();
+  final List<RequestOptions> requests = [];
+  final underlyingCancelled = Completer<void>();
+
+  @override
+  Future<ResponseBody> fetch(
+    RequestOptions options,
+    Stream<Uint8List>? requestStream,
+    Future<void>? cancelFuture,
+  ) async {
+    requests.add(options);
+    if (requests.length == 1) {
+      firstRequestStarted.complete();
+      await Future.any<void>([
+        releaseFirst.future,
+        if (cancelFuture != null)
+          cancelFuture.then<void>((_) {
+            underlyingCancelled.complete();
+            throw DioException(
+              requestOptions: options,
+              type: DioExceptionType.cancel,
+            );
+          }),
+      ]);
     }
     return ResponseBody.fromString('model data', HttpStatus.ok);
   }
