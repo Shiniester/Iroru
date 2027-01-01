@@ -8,6 +8,7 @@ import '../models/search_query.dart';
 import '../models/search_type.dart';
 import '../models/sort_options.dart';
 import '../models/work.dart';
+import '../utils/audio_source_headers.dart';
 
 class JapaneseAsmrService {
   static final instance = JapaneseAsmrService();
@@ -260,11 +261,11 @@ class JapaneseAsmrService {
     return _mapTrackTree(rawTree, postId: postId, audioIndex: audioIndex);
   }
 
-  List<dynamic> _mapTrackTree(
+  Future<List<dynamic>> _mapTrackTree(
     List<dynamic> rawNodes, {
     required int postId,
     required List<int> audioIndex,
-  }) {
+  }) async {
     final nodes = <Map<String, dynamic>>[];
     for (final rawNode in rawNodes) {
       if (rawNode is! Map) {
@@ -281,7 +282,7 @@ class JapaneseAsmrService {
         nodes.add({
           'type': 'folder',
           'title': title,
-          'children': _mapTrackTree(
+          'children': await _mapTrackTree(
             children,
             postId: postId,
             audioIndex: audioIndex,
@@ -289,12 +290,47 @@ class JapaneseAsmrService {
         });
       } else if (type == 'audio') {
         audioIndex[0]++;
-        nodes.add(_mapAudioTrack(node, title, postId, audioIndex[0]));
+        final track = _mapAudioTrack(node, title, postId, audioIndex[0]);
+        final start = track['startTimeMs'] as int?;
+        if (start != null &&
+            track['endTimeMs'] == null &&
+            (track['duration'] ?? 0) <= 0) {
+          final total = await _playlistDuration(track['mediaStreamUrl']);
+          if (total != null && total > start / 1000) {
+            track['duration'] = total - start / 1000;
+          }
+        }
+        nodes.add(track);
       } else {
         throw FormatException('Unsupported Eara track type: $type');
       }
     }
     return nodes;
+  }
+
+  Future<double?> _playlistDuration(String url) async {
+    try {
+      final response = await _dio.get<String>(
+        url,
+        options: Options(
+          headers: japaneseAsmrRequestHeaders,
+          responseType: ResponseType.plain,
+          receiveTimeout: const Duration(seconds: 5),
+        ),
+      );
+      var seconds = 0.0;
+      for (final line in const LineSplitter().convert(response.data ?? '')) {
+        if (line.trim() == '#EXT-X-ENDLIST') return seconds;
+        if (!line.startsWith('#EXTINF:')) continue;
+        final value = double.tryParse(line.substring(8).split(',').first);
+        if (value == null || !value.isFinite || value <= 0) return null;
+        seconds += value;
+      }
+    } on DioException {
+      // Missing duration metadata must not prevent playback.
+      return null;
+    }
+    return null;
   }
 
   Map<String, dynamic> _mapAudioTrack(

@@ -364,6 +364,55 @@ void main() {
     expect(adapter.requests, hasLength(1));
   });
 
+  test('open-ended chapter uses the remaining playlist duration', () async {
+    var playlistAvailable = true;
+    final adapter = _Adapter((request) {
+      if (request.uri.path.endsWith('/search')) {
+        return _Reply(_searchResponse([_item()]));
+      }
+      if (request.uri.path.endsWith('/tracks')) {
+        return const _Reply({
+          'rj': 'RJ01707048',
+          'workId': 150867,
+          'trackTree': [
+            {
+              'type': 'folder',
+              'title': 'Main',
+              'children': [
+                {
+                  'type': 'audio',
+                  'title': 'Last.m4a',
+                  'streamUrl':
+                      'https://media.example/work.m3u8#eara-chapter=5500,',
+                },
+              ],
+            },
+          ],
+        });
+      }
+      expect(request.uri.toString(), 'https://media.example/work.m3u8');
+      if (!playlistAvailable) return const _Reply('', statusCode: 503);
+      return const _Reply(
+        '#EXTM3U\n#EXTINF:6.25,\na.ts\n#EXTINF:4.5,\nb.ts\n#EXT-X-ENDLIST\n',
+        contentType: 'application/vnd.apple.mpegurl',
+      );
+    });
+    final service = JapaneseAsmrService(dio: _dio(adapter));
+    service.registerWork(
+      const Work(id: -150867, title: 'Eara work', sourceId: 'RJ01707048'),
+    );
+    final tree = await service.getWorkTracks(150867);
+    final last = (tree.single['children'] as List).last;
+    expect(last['duration'], 5.25);
+    expect(last['endTimeMs'], isNull);
+
+    playlistAvailable = false;
+    final retry = await service.getWorkTracks(150867);
+    final track = (retry.single['children'] as List).last;
+    expect(track['duration'], isNull);
+    expect(track['startTimeMs'], 5500);
+  });
+
   test(
     'tracks map Eara chapter ranges to the existing playback and download shape',
     () async {
