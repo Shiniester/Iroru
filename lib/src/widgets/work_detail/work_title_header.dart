@@ -37,7 +37,7 @@ class WorkTitleHeader extends StatelessWidget {
               fontSize: 16,
             );
 
-    final header = GestureDetector(
+    return GestureDetector(
       onLongPress: onCopy == null ? null : () => onCopy!(displayTitle),
       child: Text.rich(
         TextSpan(
@@ -52,19 +52,33 @@ class WorkTitleHeader extends StatelessWidget {
                   onPressed: onTranslate,
                 ),
               ),
+            if (trailing != null)
+              WidgetSpan(
+                alignment: PlaceholderAlignment.middle,
+                child: Padding(
+                  padding: const EdgeInsetsDirectional.only(start: 6),
+                  child: IconButtonTheme(
+                    data: IconButtonThemeData(
+                      style: IconButton.styleFrom(
+                        iconSize: 18,
+                        minimumSize: Size.zero,
+                        padding: EdgeInsets.zero,
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        foregroundColor: Theme.of(
+                          context,
+                        ).colorScheme.onSurface.withValues(alpha: 0.6),
+                      ),
+                    ),
+                    child: trailing!,
+                  ),
+                ),
+              ),
           ],
         ),
         style: titleStyle,
         textAlign: TextAlign.start,
         softWrap: true,
       ),
-    );
-    if (trailing == null) return header;
-    return Row(
-      children: [
-        Expanded(child: header),
-        trailing!,
-      ],
     );
   }
 }

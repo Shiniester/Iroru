@@ -8755,7 +8755,8 @@ void main() {
               matching: find.byWidgetPredicate(
                 (widget) =>
                     widget is RichText &&
-                    widget.text.toPlainText() == video.title,
+                    widget.text.toPlainText(includePlaceholders: false) ==
+                        video.title,
               ),
             )
             .evaluate()
@@ -8768,9 +8769,15 @@ void main() {
         final titleRender =
             informationTitles.single.renderObject! as RenderParagraph;
         expect(titleRender.didExceedMaxLines, isFalse);
-        final titleRect = tester.getRect(
-          find.byWidget(informationTitles.single.widget),
+        final titleText = find.byWidget(informationTitles.single.widget);
+        expect(
+          find.descendant(
+            of: titleText,
+            matching: find.byIcon(Icons.open_in_new),
+          ),
+          findsOneWidget,
         );
+        final titleRect = tester.getRect(titleText);
         final titleRow = tester.getRect(
           find.descendant(
             of: detailsList,

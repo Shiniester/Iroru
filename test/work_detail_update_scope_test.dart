@@ -410,8 +410,8 @@ void main() {
       } else {
         expect(source, findsOneWidget);
         expect(
-          tester.getRect(source).left,
-          greaterThanOrEqualTo(tester.getRect(titleText).right),
+          tester.getRect(titleText).contains(tester.getCenter(source)),
+          isTrue,
         );
         expect(
           tester.getRect(source).right,
@@ -444,8 +444,8 @@ void main() {
       expect(updatedTitle, findsOneWidget);
       expect(source, findsOneWidget);
       expect(
-        tester.getRect(source).left,
-        greaterThanOrEqualTo(tester.getRect(titleText).right),
+        tester.getRect(titleText).contains(tester.getCenter(source)),
+        isTrue,
       );
       expect(
         tester.getRect(source).right,
