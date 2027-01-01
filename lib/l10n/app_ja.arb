@@ -1430,6 +1430,77 @@
   "jpAsmrVerify": "サイトの認証を完了",
   "jpAsmrVerificationFailed": "認証が完了しませんでした。同じネットワークとプロキシで再試行してください。",
   "jpAsmrVerificationUnsupported": "このプラットフォームではアプリ内認証を利用できません。ネットワークまたはプロキシを変更して再試行してください。",
+  "subtitleGenerationTitle": "音声の字幕を生成",
+  "subtitleGenerateAll": "すべての字幕を生成",
+  "subtitleGenerate": "字幕を生成",
+  "subtitleGenerationTranslationFailed": "原文は保存済みです。翻訳に失敗しました。翻訳を再試行できます。",
+  "subtitleGenerationRetryTranslation": "翻訳を再試行",
+  "subtitleGenerationTranslationConfirm": "初回は約 661 MB のモデルをダウンロードします。音声ファイルが端末にない場合は自動でダウンロードします。音声認識は端末内で実行します。字幕のテキストは選択した翻訳サービスに送信され、失敗時は別のサービスが使われます。",
+  "subtitleGenerationDescription": "端末で日本語を認識し、原文を字幕ライブラリに保存します。翻訳先の言語と訳文の自動保存にはアプリの設定を使用します。",
+  "subtitleGenerationQueued": "待機中",
+  "subtitleGenerationChecking": "既存の字幕を確認中",
+  "subtitleGenerationDownloadingAudio": "音声全体をダウンロード中",
+  "subtitleGenerationDownloadingModel": "認識モデルをダウンロード中",
+  "subtitleGenerationTranscribing": "日本語を認識中",
+  "subtitleGenerationSaving": "字幕を保存中",
+  "subtitleGenerationCompleted": "生成済み",
+  "subtitleGenerationSkipped": "字幕あり",
+  "subtitleGenerationUnsupported": "この音声形式には対応していません",
+  "subtitleGenerationCancelled": "キャンセル済み",
+  "subtitleGenerationCancelAll": "すべてキャンセル",
+  "subtitleGenerationCloseHint": "このパネルを閉じても処理は続きます。",
+  "subtitleGenerationFailed": "{stage}に失敗しました。もう一度お試しください。",
+  "subtitleGenerationProgress": "{stage} · {progress}",
+  "subtitleGenerationSummary": "生成 {completed} · 字幕あり {skipped} · 未対応 {unsupported} · 失敗 {failed} · キャンセル {cancelled}",
+  "@subtitleGenerationTitle": {
+    "description": "Title of local audio subtitle generation progress panel."
+  },
+  "@subtitleGenerateAll": {
+    "description": "Audio tab action applying to all audio in the current filtered list."
+  },
+  "@subtitleGenerationDescription": {
+    "description": "Explains local Japanese recognition, first-use model download, supported formats and automatic translation."
+  },
+  "@subtitleGenerationFailed": {
+    "description": "Failed task with the processing stage where it stopped.",
+    "placeholders": {
+      "stage": {
+        "type": "String"
+      }
+    }
+  },
+  "@subtitleGenerationProgress": {
+    "description": "Current processing stage and localized percentage.",
+    "placeholders": {
+      "stage": {
+        "type": "String"
+      },
+      "progress": {
+        "type": "double",
+        "format": "percentPattern"
+      }
+    }
+  },
+  "@subtitleGenerationSummary": {
+    "description": "Counts of completed audio subtitle generation tasks by outcome.",
+    "placeholders": {
+      "completed": {
+        "type": "int"
+      },
+      "skipped": {
+        "type": "int"
+      },
+      "unsupported": {
+        "type": "int"
+      },
+      "failed": {
+        "type": "int"
+      },
+      "cancelled": {
+        "type": "int"
+      }
+    }
+  },
   "installUpdate": "今すぐインストール",
   "downloadingUpdate": "アップデートをダウンロード中...",
   "downloadCompleted": "ダウンロード完了",

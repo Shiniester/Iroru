@@ -1,12 +1,14 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/foundation.dart' show listEquals;
+import 'package:flutter/foundation.dart' show listEquals, mapEquals;
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_staggered_grid_view/flutter_staggered_grid_view.dart';
+import 'package:path/path.dart' as p;
 
 import '../../l10n/app_localizations.dart';
 import '../models/audio_track.dart';
@@ -14,8 +16,11 @@ import '../providers/player_subtitle_candidates_provider.dart';
 import '../providers/settings_provider.dart';
 import '../providers/work_detail_display_provider.dart';
 import '../providers/works_provider.dart' show LayoutType;
+import '../services/audio_subtitle_generation_service.dart';
 import '../services/file_preview_resolver.dart';
+import '../services/generated_subtitle_store.dart';
 import '../services/player_audio_variant_classifier.dart';
+import '../services/subtitle_library_service.dart';
 import '../utils/collection_grid_layout.dart';
 import '../utils/file_tree_utils.dart';
 import '../utils/file_icon_utils.dart';
@@ -41,6 +46,7 @@ typedef ResourceAudioLongPress =
       String title,
       String parentPath,
       List<dynamic> audioFiles,
+      List<PlayerAudioVariant> variants,
     );
 
 const _resourcePagePadding = EdgeInsets.symmetric(horizontal: 16);
@@ -145,6 +151,9 @@ class _WorkResourceTabsState extends ConsumerState<WorkResourceTabs>
   List<FileTreeVideoFile> _videos = const [];
   List<PlayerAudioVariant> _audio = const [];
   List<PlayerSubtitleCandidate?> _subtitles = const [];
+  Map<String, String> _generatedSubtitles = const {};
+  StreamSubscription<void>? _subtitleUpdates;
+  CancelToken? _generatedSubtitleCancelToken;
   List<({String? folder, int? index})> _audioRows = const [];
   Map<String, List<dynamic>> _audioFolderFiles = const {};
   int? _workId;
@@ -193,6 +202,9 @@ class _WorkResourceTabsState extends ConsumerState<WorkResourceTabs>
   @override
   void initState() {
     super.initState();
+    _subtitleUpdates = SubtitleLibraryService.onCacheUpdated.listen((_) {
+      _loadGeneratedSubtitles();
+    });
     _session = widget.session ?? WorkResourceSession();
     _images = FileTreeUtils.imageFilesRecursive(widget.fileTree);
     _videos = FileTreeUtils.videoFilesRecursive(
@@ -259,6 +271,8 @@ class _WorkResourceTabsState extends ConsumerState<WorkResourceTabs>
 
   @override
   void dispose() {
+    unawaited(_subtitleUpdates?.cancel());
+    _generatedSubtitleCancelToken?.cancel();
     _verticalPosition?.removeListener(_handleVerticalScroll);
     _imagePrefetchQueue.dispose();
     for (final signal in _imageTargetSignals.values) {
@@ -405,6 +419,45 @@ class _WorkResourceTabsState extends ConsumerState<WorkResourceTabs>
         for (final index in entry.value) (folder: null, index: index),
       ],
     ];
+    _loadGeneratedSubtitles();
+  }
+
+  void _loadGeneratedSubtitles() {
+    _generatedSubtitleCancelToken?.cancel();
+    final token = _generatedSubtitleCancelToken = CancelToken();
+    final audio = _audio;
+    final subtitles = _subtitles;
+    unawaited(
+      Future<void>.microtask(() async {
+        final generated = <String, String>{};
+        for (var index = 0; index < audio.length; index++) {
+          if (token.isCancelled) return;
+          final track = _audioTrackForVariant(audio[index]);
+          try {
+            final path = await const GeneratedSubtitleStore().find(track);
+            if (token.isCancelled) return;
+            if (path == null) continue;
+            final subtitle = subtitles[index];
+            if (subtitle != null &&
+                await AudioSubtitleGenerationService.isUsableSubtitleCandidate(
+                  subtitle,
+                  AudioSubtitleRequest(track: track, fileTree: widget.fileTree),
+                  token,
+                  allowNetwork: false,
+                )) {
+              continue;
+            }
+            generated[GeneratedSubtitleStore.audioIdentity(track)] = path;
+          } catch (_) {
+            // The library may still be opening when the work appears.
+          }
+        }
+        if (token.isCancelled || mapEquals(_generatedSubtitles, generated)) {
+          return;
+        }
+        setState(() => _generatedSubtitles = generated);
+      }),
+    );
   }
 
   AudioTrack _audioTrackForVariant(PlayerAudioVariant variant) {
@@ -856,6 +909,10 @@ class _WorkResourceTabsState extends ConsumerState<WorkResourceTabs>
               variant.title,
             );
             final subtitle = _subtitles[index];
+            final generatedPath =
+                _generatedSubtitles[GeneratedSubtitleStore.audioIdentity(
+                  _audioTrackForVariant(variant),
+                )];
             final hash = FileTreeUtils.property(
               variant.source,
               'hash',
@@ -896,6 +953,7 @@ class _WorkResourceTabsState extends ConsumerState<WorkResourceTabs>
                       entry.displayTitle,
                       variant.parentPath,
                       _audioFolderFiles[variant.parentPath]!,
+                      _audio,
                     ),
               trailing: SizedBox(
                 height: UiControlSize.compact,
@@ -905,6 +963,7 @@ class _WorkResourceTabsState extends ConsumerState<WorkResourceTabs>
                     if (actions != null) actions,
                     if (metadata != null) metadata,
                     if (subtitle != null ||
+                        generatedPath != null ||
                         widget.audioWithLibrarySubtitles.contains(
                           variant.title,
                         ))
@@ -916,8 +975,13 @@ class _WorkResourceTabsState extends ConsumerState<WorkResourceTabs>
                         icon: const Icon(Icons.visibility),
                         color: Colors.blue,
                         iconSize: 20,
-                        onPressed: () =>
-                            unawaited(_previewAudioSubtitle(variant, subtitle)),
+                        onPressed: () => unawaited(
+                          _previewAudioSubtitle(
+                            variant,
+                            subtitle,
+                            generatedPath,
+                          ),
+                        ),
                       ),
                     if (duration != null) duration,
                   ],
@@ -972,9 +1036,10 @@ class _WorkResourceTabsState extends ConsumerState<WorkResourceTabs>
   Future<void> _previewAudioSubtitle(
     PlayerAudioVariant variant,
     PlayerSubtitleCandidate? subtitle,
+    String? generatedPath,
   ) async {
     if (!mounted) return;
-    if (subtitle != null) {
+    if (subtitle != null && generatedPath == null) {
       widget.onFileTap(
         subtitle.source,
         _displayName(subtitle.title),
@@ -982,8 +1047,24 @@ class _WorkResourceTabsState extends ConsumerState<WorkResourceTabs>
       );
       return;
     }
+    if (generatedPath != null) {
+      final title = p.basename(generatedPath);
+      widget.onFileTap(
+        {
+          'type': 'text',
+          'title': title,
+          'localPath': generatedPath,
+          'workId': widget.workId,
+        },
+        _displayName(title),
+        '',
+      );
+      return;
+    }
 
     final track = _audioTrackForVariant(variant);
+    final workId = widget.workId;
+    final audioIdentity = GeneratedSubtitleStore.audioIdentity(track);
     final targetLocale = _subtitleTargetLocale;
     final candidates = await const PlayerSubtitleCandidateRepository().load(
       track: track,
@@ -996,14 +1077,24 @@ class _WorkResourceTabsState extends ConsumerState<WorkResourceTabs>
         .where(
           (candidate) =>
               candidate.origin == PlayerSubtitleCandidateOrigin.library &&
-              candidate.matchesCurrentAudio,
+              candidate.matchesCurrentAudio &&
+              !GeneratedSubtitleStore.isGeneratedRelativePath(
+                candidate.pathLabel,
+              ),
         )
         .firstOrNull;
     if (!mounted ||
         candidate == null ||
-        widget.workId != track.workId ||
+        widget.workId != workId ||
         _subtitleTargetLocale != targetLocale ||
-        !_audio.any((current) => _audioTrackForVariant(current) == track)) {
+        !_audio.any(
+          (current) =>
+              current.fullPath == variant.fullPath &&
+              GeneratedSubtitleStore.audioIdentity(
+                    _audioTrackForVariant(current),
+                  ) ==
+                  audioIdentity,
+        )) {
       return;
     }
     widget.onFileTap(

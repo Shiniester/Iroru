@@ -4283,6 +4283,91 @@ class SJa extends S {
       'このプラットフォームではアプリ内認証を利用できません。ネットワークまたはプロキシを変更して再試行してください。';
 
   @override
+  String get subtitleGenerationTitle => '音声の字幕を生成';
+
+  @override
+  String get subtitleGenerateAll => 'すべての字幕を生成';
+
+  @override
+  String get subtitleGenerate => '字幕を生成';
+
+  @override
+  String get subtitleGenerationTranslationFailed =>
+      '原文は保存済みです。翻訳に失敗しました。翻訳を再試行できます。';
+
+  @override
+  String get subtitleGenerationRetryTranslation => '翻訳を再試行';
+
+  @override
+  String get subtitleGenerationTranslationConfirm =>
+      '初回は約 661 MB のモデルをダウンロードします。音声ファイルが端末にない場合は自動でダウンロードします。音声認識は端末内で実行します。字幕のテキストは選択した翻訳サービスに送信され、失敗時は別のサービスが使われます。';
+
+  @override
+  String get subtitleGenerationDescription =>
+      '端末で日本語を認識し、原文を字幕ライブラリに保存します。翻訳先の言語と訳文の自動保存にはアプリの設定を使用します。';
+
+  @override
+  String get subtitleGenerationQueued => '待機中';
+
+  @override
+  String get subtitleGenerationChecking => '既存の字幕を確認中';
+
+  @override
+  String get subtitleGenerationDownloadingAudio => '音声全体をダウンロード中';
+
+  @override
+  String get subtitleGenerationDownloadingModel => '認識モデルをダウンロード中';
+
+  @override
+  String get subtitleGenerationTranscribing => '日本語を認識中';
+
+  @override
+  String get subtitleGenerationSaving => '字幕を保存中';
+
+  @override
+  String get subtitleGenerationCompleted => '生成済み';
+
+  @override
+  String get subtitleGenerationSkipped => '字幕あり';
+
+  @override
+  String get subtitleGenerationUnsupported => 'この音声形式には対応していません';
+
+  @override
+  String get subtitleGenerationCancelled => 'キャンセル済み';
+
+  @override
+  String get subtitleGenerationCancelAll => 'すべてキャンセル';
+
+  @override
+  String get subtitleGenerationCloseHint => 'このパネルを閉じても処理は続きます。';
+
+  @override
+  String subtitleGenerationFailed(String stage) {
+    return '$stageに失敗しました。もう一度お試しください。';
+  }
+
+  @override
+  String subtitleGenerationProgress(String stage, double progress) {
+    final intl.NumberFormat progressNumberFormat =
+        intl.NumberFormat.percentPattern(localeName);
+    final String progressString = progressNumberFormat.format(progress);
+
+    return '$stage · $progressString';
+  }
+
+  @override
+  String subtitleGenerationSummary(
+    int completed,
+    int skipped,
+    int unsupported,
+    int failed,
+    int cancelled,
+  ) {
+    return '生成 $completed · 字幕あり $skipped · 未対応 $unsupported · 失敗 $failed · キャンセル $cancelled';
+  }
+
+  @override
   String get installUpdate => '今すぐインストール';
 
   @override

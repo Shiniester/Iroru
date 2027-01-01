@@ -4410,6 +4410,93 @@ class SEn extends S {
       'In-app verification is unavailable on this platform. Change your network or proxy, then retry.';
 
   @override
+  String get subtitleGenerationTitle => 'Generate audio subtitles';
+
+  @override
+  String get subtitleGenerateAll => 'Generate all subtitles';
+
+  @override
+  String get subtitleGenerate => 'Generate subtitles';
+
+  @override
+  String get subtitleGenerationTranslationFailed =>
+      'Original subtitles saved. Translation failed. You can retry without transcribing again.';
+
+  @override
+  String get subtitleGenerationRetryTranslation => 'Retry translation';
+
+  @override
+  String get subtitleGenerationTranslationConfirm =>
+      'The first use downloads about 661 MB of models. Missing audio downloads automatically. Audio stays on this device. Iroru sends subtitle text to the selected translation service and may use a fallback service.';
+
+  @override
+  String get subtitleGenerationDescription =>
+      'Japanese speech is recognized on this device. The original is saved in the subtitle library. Translation uses the target language and auto-save preference in Settings.';
+
+  @override
+  String get subtitleGenerationQueued => 'Queued';
+
+  @override
+  String get subtitleGenerationChecking => 'Checking existing subtitles';
+
+  @override
+  String get subtitleGenerationDownloadingAudio => 'Downloading complete audio';
+
+  @override
+  String get subtitleGenerationDownloadingModel =>
+      'Downloading recognition model';
+
+  @override
+  String get subtitleGenerationTranscribing => 'Recognizing Japanese';
+
+  @override
+  String get subtitleGenerationSaving => 'Saving subtitles';
+
+  @override
+  String get subtitleGenerationCompleted => 'Generated';
+
+  @override
+  String get subtitleGenerationSkipped => 'Existing subtitles';
+
+  @override
+  String get subtitleGenerationUnsupported => 'Unsupported audio format';
+
+  @override
+  String get subtitleGenerationCancelled => 'Cancelled';
+
+  @override
+  String get subtitleGenerationCancelAll => 'Cancel all';
+
+  @override
+  String get subtitleGenerationCloseHint =>
+      'Tasks continue after closing this panel.';
+
+  @override
+  String subtitleGenerationFailed(String stage) {
+    return '$stage failed. Try again.';
+  }
+
+  @override
+  String subtitleGenerationProgress(String stage, double progress) {
+    final intl.NumberFormat progressNumberFormat =
+        intl.NumberFormat.percentPattern(localeName);
+    final String progressString = progressNumberFormat.format(progress);
+
+    return '$stage · $progressString';
+  }
+
+  @override
+  String subtitleGenerationSummary(
+    int completed,
+    int skipped,
+    int unsupported,
+    int failed,
+    int cancelled,
+  ) {
+    return 'Generated: $completed · Existing: $skipped · Unsupported: $unsupported · Failed: $failed · Cancelled: $cancelled';
+  }
+
+  @override
   String get installUpdate => 'Install Now';
 
   @override

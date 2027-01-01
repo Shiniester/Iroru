@@ -7864,6 +7864,144 @@ abstract class S {
   /// **'In-app verification is unavailable on this platform. Change your network or proxy, then retry.'**
   String get jpAsmrVerificationUnsupported;
 
+  /// Title of local audio subtitle generation progress panel.
+  ///
+  /// In en, this message translates to:
+  /// **'Generate audio subtitles'**
+  String get subtitleGenerationTitle;
+
+  /// Audio tab action applying to all audio in the current filtered list.
+  ///
+  /// In en, this message translates to:
+  /// **'Generate all subtitles'**
+  String get subtitleGenerateAll;
+
+  /// Long-press action to generate subtitles for the selected audio.
+  ///
+  /// In en, this message translates to:
+  /// **'Generate subtitles'**
+  String get subtitleGenerate;
+
+  /// Generation succeeded but automatic translation failed. The original remains available.
+  ///
+  /// In en, this message translates to:
+  /// **'Original subtitles saved. Translation failed. You can retry without transcribing again.'**
+  String get subtitleGenerationTranslationFailed;
+
+  /// Retry translating generated subtitles without downloading or recognizing audio again.
+  ///
+  /// In en, this message translates to:
+  /// **'Retry translation'**
+  String get subtitleGenerationRetryTranslation;
+
+  /// First-use confirmation before generating and automatically translating audio subtitles.
+  ///
+  /// In en, this message translates to:
+  /// **'The first use downloads about 661 MB of models. Missing audio downloads automatically. Audio stays on this device. Iroru sends subtitle text to the selected translation service and may use a fallback service.'**
+  String get subtitleGenerationTranslationConfirm;
+
+  /// Explains local Japanese recognition, first-use model download, supported formats and automatic translation.
+  ///
+  /// In en, this message translates to:
+  /// **'Japanese speech is recognized on this device. The original is saved in the subtitle library. Translation uses the target language and auto-save preference in Settings.'**
+  String get subtitleGenerationDescription;
+
+  /// No description provided for @subtitleGenerationQueued.
+  ///
+  /// In en, this message translates to:
+  /// **'Queued'**
+  String get subtitleGenerationQueued;
+
+  /// No description provided for @subtitleGenerationChecking.
+  ///
+  /// In en, this message translates to:
+  /// **'Checking existing subtitles'**
+  String get subtitleGenerationChecking;
+
+  /// No description provided for @subtitleGenerationDownloadingAudio.
+  ///
+  /// In en, this message translates to:
+  /// **'Downloading complete audio'**
+  String get subtitleGenerationDownloadingAudio;
+
+  /// No description provided for @subtitleGenerationDownloadingModel.
+  ///
+  /// In en, this message translates to:
+  /// **'Downloading recognition model'**
+  String get subtitleGenerationDownloadingModel;
+
+  /// No description provided for @subtitleGenerationTranscribing.
+  ///
+  /// In en, this message translates to:
+  /// **'Recognizing Japanese'**
+  String get subtitleGenerationTranscribing;
+
+  /// No description provided for @subtitleGenerationSaving.
+  ///
+  /// In en, this message translates to:
+  /// **'Saving subtitles'**
+  String get subtitleGenerationSaving;
+
+  /// No description provided for @subtitleGenerationCompleted.
+  ///
+  /// In en, this message translates to:
+  /// **'Generated'**
+  String get subtitleGenerationCompleted;
+
+  /// No description provided for @subtitleGenerationSkipped.
+  ///
+  /// In en, this message translates to:
+  /// **'Existing subtitles'**
+  String get subtitleGenerationSkipped;
+
+  /// No description provided for @subtitleGenerationUnsupported.
+  ///
+  /// In en, this message translates to:
+  /// **'Unsupported audio format'**
+  String get subtitleGenerationUnsupported;
+
+  /// No description provided for @subtitleGenerationCancelled.
+  ///
+  /// In en, this message translates to:
+  /// **'Cancelled'**
+  String get subtitleGenerationCancelled;
+
+  /// No description provided for @subtitleGenerationCancelAll.
+  ///
+  /// In en, this message translates to:
+  /// **'Cancel all'**
+  String get subtitleGenerationCancelAll;
+
+  /// No description provided for @subtitleGenerationCloseHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Tasks continue after closing this panel.'**
+  String get subtitleGenerationCloseHint;
+
+  /// Failed task with the processing stage where it stopped.
+  ///
+  /// In en, this message translates to:
+  /// **'{stage} failed. Try again.'**
+  String subtitleGenerationFailed(String stage);
+
+  /// Current processing stage and localized percentage.
+  ///
+  /// In en, this message translates to:
+  /// **'{stage} · {progress}'**
+  String subtitleGenerationProgress(String stage, double progress);
+
+  /// Counts of completed audio subtitle generation tasks by outcome.
+  ///
+  /// In en, this message translates to:
+  /// **'Generated: {completed} · Existing: {skipped} · Unsupported: {unsupported} · Failed: {failed} · Cancelled: {cancelled}'**
+  String subtitleGenerationSummary(
+    int completed,
+    int skipped,
+    int unsupported,
+    int failed,
+    int cancelled,
+  );
+
   /// No description provided for @installUpdate.
   ///
   /// In en, this message translates to:

@@ -26,6 +26,7 @@ import '../services/file_name_translation_controller.dart';
 import '../services/file_delete_request_builder.dart';
 import '../services/player_audio_variant_classifier.dart';
 import '../providers/audio_provider.dart';
+import '../providers/audio_subtitle_generation_provider.dart';
 import '../providers/download_provider.dart';
 import '../providers/lyric_provider.dart';
 import '../providers/settings_provider.dart';
@@ -37,7 +38,9 @@ import 'app_navigation_scope.dart';
 import 'file_tree_actions.dart';
 import 'file_tree_view.dart';
 import 'file_explorer_tree_panel.dart';
+import 'audio_subtitle_generation_sheet.dart';
 import 'file_delete_confirmation_dialog.dart';
+import 'lyric_translation_confirmation.dart';
 import 'work_image_reader.dart';
 import 'work_resource_tabs.dart';
 import 'app_bottom_dock_transition.dart';
@@ -532,6 +535,84 @@ class _OfflineFileExplorerWidgetState
     }
   }
 
+  Future<void> _generateSubtitles(List<PlayerAudioVariant> variants) async {
+    if (!mounted) return;
+    try {
+      final started = await ref
+          .read(audioSubtitleActionsProvider)
+          .startWork(
+            work: widget.work,
+            fileTree: _localFiles,
+            variants: variants,
+            workDirPath: _workDirPath,
+            beforeGenerate: () =>
+                confirmLyricTranslationIfNeeded(context, forGeneration: true),
+          );
+      if (!mounted || !started) return;
+      await showAudioSubtitleGenerationSheet(context);
+    } catch (error) {
+      if (!mounted) return;
+      SnackBarUtil.showError(context, error.toString());
+    }
+  }
+
+  Future<void> _showAudioActionMenu(
+    dynamic file,
+    String title,
+    String parentPath,
+    List<dynamic> audioFiles,
+    List<PlayerAudioVariant> variants,
+  ) async {
+    final selected = variants.firstWhere(
+      (variant) =>
+          identical(variant.source, file) && variant.parentPath == parentPath,
+    );
+    await showBottomSheetMenu<void>(
+      context: context,
+      children: [
+        Builder(
+          builder: (sheetContext) => Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              ListTile(
+                key: const ValueKey('file-action-generate-subtitles'),
+                leading: const Icon(Icons.subtitles_outlined),
+                title: Text(S.of(context).subtitleGenerate),
+                onTap: () {
+                  Navigator.of(sheetContext).pop();
+                  _generateSubtitles([selected]);
+                },
+              ),
+              ListTile(
+                key: const ValueKey('file-action-generate-all-subtitles'),
+                leading: const Icon(Icons.playlist_add_check),
+                title: Text(S.of(context).subtitleGenerateAll),
+                onTap: () {
+                  Navigator.of(sheetContext).pop();
+                  _generateSubtitles(variants);
+                },
+              ),
+              ListTile(
+                key: const ValueKey('file-action-copy-name'),
+                leading: const Icon(Icons.copy_outlined),
+                title: Text(S.of(context).copyName),
+                onTap: () {
+                  Navigator.of(sheetContext).pop();
+                  if (!mounted) return;
+                  Clipboard.setData(ClipboardData(text: title));
+                  SnackBarUtil.showSuccess(
+                    context,
+                    S.of(context).copiedName(title),
+                  );
+                },
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
   Future<void> _showFileActionMenu(
     dynamic file,
     String title,
@@ -907,8 +988,7 @@ class _OfflineFileExplorerWidgetState
       audioMetadataBuilder: _buildFileMetadata,
       audioDurationBuilder: _buildAudioDuration,
       audioTrailingBuilder: _buildFileActions,
-      onAudioLongPress: (file, title, path, files) =>
-          _showFileActionMenu(file, title, path, audioFiles: files),
+      onAudioLongPress: _showAudioActionMenu,
       onPlayVideo: (file, path) => unawaited(_playVideo(file, path)),
       expandedFolders: _expandedFolders,
       onVisibleNamesChanged: _onVisibleNamesChanged,

@@ -6,9 +6,15 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:iroru/l10n/app_localizations.dart';
+import 'package:iroru/src/models/audio_track.dart';
+import 'package:iroru/src/models/lyric.dart';
+import 'package:iroru/src/providers/audio_provider.dart';
+import 'package:iroru/src/providers/lyric_provider.dart';
 import 'package:iroru/src/providers/settings_provider.dart';
 import 'package:iroru/src/providers/subtitle_search_query_provider.dart';
 import 'package:iroru/src/services/storage_service.dart';
+import 'package:iroru/src/services/generated_subtitle_store.dart';
+import 'package:iroru/src/services/generated_subtitle_translation_service.dart';
 import 'package:iroru/src/utils/local_file_url.dart';
 import 'package:iroru/src/widgets/text_preview_screen.dart';
 import 'package:iroru/src/widgets/translation_toggle_button.dart';
@@ -162,11 +168,80 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   testWidgets(
+    'generated preview ignores saved translations after changing the target and reopening',
+    (tester) async {
+      const originalText = '1\n00:00:01,000 --> 00:00:02,000\nこんにちは\n';
+      final root = await _createPreviewRoot(autoSaveTranslated: false);
+      final folder = Directory(
+        path.join(root.path, GeneratedSubtitleStore.relativeDirectory, '1'),
+      )..createSync(recursive: true);
+      final original = File(path.join(folder.path, 'audio.srt'))
+        ..writeAsStringSync(originalText);
+      final translatedText = originalText.replaceFirst('こんにちは', 'Hello');
+      final english = File(
+        GeneratedSubtitleStore.translatedPath(
+          original.path,
+          targetLocale: const Locale('en'),
+        ),
+      )..writeAsStringSync(translatedText);
+      addTearDown(() async {
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.runAsync(() => root.delete(recursive: true));
+      });
+      await tester.pumpWidget(
+        _testPreviewApp(original.path, title: 'audio.srt', autoTranslate: true),
+      );
+      await _pumpUntilContent(tester, translatedText);
+      expect(
+        tester
+            .widget<SelectableText>(
+              find.byKey(const ValueKey('text-preview-content')),
+            )
+            .data,
+        translatedText,
+      );
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(TextPreviewScreen)),
+        listen: false,
+      );
+      await container
+          .read(translationLanguagePreferencesProvider.notifier)
+          .updateTargetLanguage(TranslationTargetLanguage.japanese);
+      await _pumpUntilContent(tester, originalText);
+      expect(
+        tester
+            .widget<SelectableText>(
+              find.byKey(const ValueKey('text-preview-content')),
+            )
+            .data,
+        originalText,
+      );
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpWidget(
+        _testPreviewApp(original.path, title: 'audio.srt', autoTranslate: true),
+      );
+      await _pumpUntilContent(tester, originalText);
+      expect(
+        tester
+            .widget<SelectableText>(
+              find.byKey(const ValueKey('text-preview-content')),
+            )
+            .data,
+        originalText,
+      );
+      expect(english.existsSync(), isTrue);
+    },
+  );
+
+  testWidgets(
     'preview never publishes a translation completed for an old target',
     (tester) async {
       const originalText = '1\n00:00:01,000 --> 00:00:02,000\nこんにちは\n';
       final root = await _createPreviewRoot(autoSaveTranslated: false);
-      final original = File(path.join(root.path, 'audio.srt'))
+      final folder = Directory(
+        path.join(root.path, GeneratedSubtitleStore.relativeDirectory, '1'),
+      )..createSync(recursive: true);
+      final original = File(path.join(folder.path, 'audio.srt'))
         ..writeAsStringSync(originalText);
       addTearDown(() async {
         await tester.pumpWidget(const SizedBox.shrink());
@@ -179,7 +254,8 @@ void main() {
           original.path,
           title: 'audio.srt',
           autoTranslate: false,
-          translateContentForTesting: (_) {
+          translateContentForTesting: (text) {
+            expect(text, 'こんにちは');
             started = true;
             return result.future;
           },
@@ -196,9 +272,195 @@ void main() {
           .read(translationLanguagePreferencesProvider.notifier)
           .updateTargetLanguage(TranslationTargetLanguage.japanese);
       await tester.pump();
-      result.complete(originalText.replaceFirst('こんにちは', 'Hello'));
+      result.complete('Hello');
       await tester.pumpAndSettle();
-      expect(_displayedPreviewText(tester), originalText);
+      expect(
+        tester
+            .widget<SelectableText>(
+              find.byKey(const ValueKey('text-preview-content')),
+            )
+            .data,
+        originalText,
+      );
+    },
+  );
+
+  for (final hasTranslation in [true, false]) {
+    testWidgets('generated preview reuses saved translation: $hasTranslation', (
+      tester,
+    ) async {
+      const originalText = '1\n00:00:01,000 --> 00:00:02,000\nこんにちは\n';
+      final translatedText = originalText.replaceFirst('こんにちは', 'Hello');
+      final root = await _createPreviewRoot(autoSaveTranslated: false);
+      final directory = Directory(
+        path.join(
+          root.path,
+          'subtitle_library',
+          GeneratedSubtitleStore.relativeDirectory,
+          '1',
+        ),
+      )..createSync(recursive: true);
+      final original = File(path.join(directory.path, 'audio.srt'))
+        ..writeAsStringSync(originalText);
+      if (hasTranslation) {
+        File(
+          GeneratedSubtitleStore.translatedPath(
+            original.path,
+            targetLocale: const Locale('en'),
+          ),
+        ).writeAsStringSync(translatedText);
+      }
+      addTearDown(() async {
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.runAsync(() => root.delete(recursive: true));
+      });
+      var translations = 0;
+      await tester.pumpWidget(
+        _testPreviewApp(
+          original.path,
+          title: 'audio.srt',
+          autoTranslate: true,
+          translateContentForTesting: (_) async {
+            translations++;
+            return 'unexpected new translation';
+          },
+        ),
+      );
+      final expected = hasTranslation ? translatedText : originalText;
+      await _pumpUntilContent(tester, expected);
+      expect(
+        tester
+            .widget<SelectableText>(
+              find.byKey(const ValueKey('text-preview-content')),
+            )
+            .data,
+        expected,
+      );
+      expect(translations, 0);
+      if (hasTranslation) {
+        await tester.tap(find.byType(TranslationToolbarButton));
+        await tester.pump();
+        expect(
+          tester
+              .widget<SelectableText>(
+                find.byKey(const ValueKey('text-preview-content')),
+              )
+              .data,
+          originalText,
+        );
+      }
+    });
+  }
+
+  testWidgets(
+    'generated preview reuses session translation without changing playback',
+    (tester) async {
+      const originalText = '1\n00:00:01,000 --> 00:00:02,000\nこんにちは\n';
+      final root = await _createPreviewRoot(autoSaveTranslated: false);
+      final directory = Directory(
+        path.join(
+          root.path,
+          'subtitle_library',
+          GeneratedSubtitleStore.relativeDirectory,
+          '1',
+        ),
+      )..createSync(recursive: true);
+      final original = File(path.join(directory.path, 'audio.srt'))
+        ..writeAsStringSync(originalText);
+      const current = AudioTrack(
+        id: 'other',
+        title: 'other.mp3',
+        url: 'file:///other.mp3',
+      );
+      final container = ProviderContainer(
+        overrides: [
+          currentTrackProvider.overrideWith((ref) => Stream.value(current)),
+        ],
+      );
+      await tester.runAsync(() => container.read(currentTrackProvider.future));
+      final controller = container.read(lyricControllerProvider.notifier);
+      final lines = LyricParser.parse(originalText);
+      controller.showGeneratedTranslation(
+        const AudioTrack(
+          id: 'generated',
+          title: 'audio.wav',
+          url: 'file:///audio.wav',
+        ),
+        original.path,
+        GeneratedSubtitleTranslation(
+          targetLocale: const Locale('en'),
+          original: lines,
+          translated: [lines.single.copyWith(text: 'Hello')],
+        ),
+      );
+      final playbackLyrics = container.read(lyricControllerProvider);
+      addTearDown(() async {
+        await tester.pumpWidget(const SizedBox.shrink());
+        container.dispose();
+        await tester.runAsync(() => root.delete(recursive: true));
+      });
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(
+            locale: const Locale('en'),
+            localizationsDelegates: S.localizationsDelegates,
+            supportedLocales: S.supportedLocales,
+            home: TextPreviewScreen(
+              textUrl: LocalFileUrl.fromPath(original.path),
+              title: 'audio.srt',
+            ),
+          ),
+        ),
+      );
+      final translatedText = originalText.replaceFirst('こんにちは', 'Hello');
+      await _pumpUntilContent(tester, translatedText);
+      expect(
+        tester
+            .widget<SelectableText>(
+              find.byKey(const ValueKey('text-preview-content')),
+            )
+            .data,
+        translatedText,
+      );
+      expect(container.read(lyricControllerProvider), same(playbackLyrics));
+      expect(container.read(currentTrackProvider).valueOrNull, same(current));
+      await container
+          .read(translationLanguagePreferencesProvider.notifier)
+          .updateTargetLanguage(TranslationTargetLanguage.japanese);
+      await _pumpUntilContent(tester, originalText);
+      expect(
+        tester
+            .widget<SelectableText>(
+              find.byKey(const ValueKey('text-preview-content')),
+            )
+            .data,
+        originalText,
+      );
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(
+            locale: const Locale('en'),
+            localizationsDelegates: S.localizationsDelegates,
+            supportedLocales: S.supportedLocales,
+            home: TextPreviewScreen(
+              textUrl: LocalFileUrl.fromPath(original.path),
+              title: 'audio.srt',
+            ),
+          ),
+        ),
+      );
+      await _pumpUntilContent(tester, originalText);
+      expect(
+        tester
+            .widget<SelectableText>(
+              find.byKey(const ValueKey('text-preview-content')),
+            )
+            .data,
+        originalText,
+      );
     },
   );
 

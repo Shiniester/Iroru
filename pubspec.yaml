@@ -39,6 +39,8 @@ dependencies:
   media_kit_video:
     path: third_party/media_kit_video
   media_kit_libs_video: ^1.0.7
+  # Haas-ja requires the NeMo TDT decoder state support in 2.0.4.
+  sherpa_onnx: 2.0.4
   # Includes the upstream Darwin Now Playing fixes queued for audio_service
   # 0.18.20, without pulling the unrelated AGP 9 migration.
   audio_service:

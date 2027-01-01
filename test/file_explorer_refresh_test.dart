@@ -398,11 +398,11 @@ void main() {
       await tester.pumpAndSettle();
       expect(
         find.byKey(const ValueKey('file-action-generate-subtitles')),
-        findsNothing,
+        findsOneWidget,
       );
       expect(
         find.byKey(const ValueKey('file-action-generate-all-subtitles')),
-        findsNothing,
+        findsOneWidget,
       );
       expect(
         find.byKey(const ValueKey('file-action-copy-name')),
@@ -549,11 +549,11 @@ void main() {
     await tester.pumpAndSettle();
     expect(
       find.byKey(const ValueKey('file-action-generate-subtitles')),
-      findsNothing,
+      findsOneWidget,
     );
     expect(
       find.byKey(const ValueKey('file-action-generate-all-subtitles')),
-      findsNothing,
+      findsOneWidget,
     );
     expect(find.byKey(const ValueKey('file-action-copy-name')), findsOneWidget);
     Navigator.of(

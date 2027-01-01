@@ -1430,6 +1430,77 @@
   "jpAsmrVerify": "完成網站驗證",
   "jpAsmrVerificationFailed": "驗證未完成。請重試，並保持相同的網路和代理。",
   "jpAsmrVerificationUnsupported": "目前平台不支援應用程式內驗證。請更換網路或代理後重試。",
+  "subtitleGenerationTitle": "產生音訊字幕",
+  "subtitleGenerateAll": "產生全部字幕",
+  "subtitleGenerate": "產生字幕",
+  "subtitleGenerationTranslationFailed": "原文已儲存。翻譯失敗，可重試翻譯。",
+  "subtitleGenerationRetryTranslation": "重試翻譯",
+  "subtitleGenerationTranslationConfirm": "首次使用需下載約 661 MB 的模型。缺少完整音訊時，應用程式會自動下載。語音辨識在本機完成。應用程式會將字幕文字傳送至所選翻譯來源，失敗時會嘗試備用翻譯來源。",
+  "subtitleGenerationDescription": "在本機辨識日語，原文儲存在字幕庫。譯文沿用設定中的目標語言和自動儲存選項。",
+  "subtitleGenerationQueued": "等待產生",
+  "subtitleGenerationChecking": "檢查現有字幕",
+  "subtitleGenerationDownloadingAudio": "下載完整音訊",
+  "subtitleGenerationDownloadingModel": "下載辨識模型",
+  "subtitleGenerationTranscribing": "辨識日語",
+  "subtitleGenerationSaving": "儲存字幕",
+  "subtitleGenerationCompleted": "已產生",
+  "subtitleGenerationSkipped": "已有字幕",
+  "subtitleGenerationUnsupported": "不支援此音訊格式",
+  "subtitleGenerationCancelled": "已取消",
+  "subtitleGenerationCancelAll": "取消全部",
+  "subtitleGenerationCloseHint": "關閉此面板後任務繼續。",
+  "subtitleGenerationFailed": "{stage}失敗，請重試。",
+  "subtitleGenerationProgress": "{stage} · {progress}",
+  "subtitleGenerationSummary": "已產生 {completed} · 已有字幕 {skipped} · 不支援 {unsupported} · 失敗 {failed} · 取消 {cancelled}",
+  "@subtitleGenerationTitle": {
+    "description": "Title of local audio subtitle generation progress panel."
+  },
+  "@subtitleGenerateAll": {
+    "description": "Audio tab action applying to all audio in the current filtered list."
+  },
+  "@subtitleGenerationDescription": {
+    "description": "Explains local Japanese recognition, first-use model download, supported formats and automatic translation."
+  },
+  "@subtitleGenerationFailed": {
+    "description": "Failed task with the processing stage where it stopped.",
+    "placeholders": {
+      "stage": {
+        "type": "String"
+      }
+    }
+  },
+  "@subtitleGenerationProgress": {
+    "description": "Current processing stage and localized percentage.",
+    "placeholders": {
+      "stage": {
+        "type": "String"
+      },
+      "progress": {
+        "type": "double",
+        "format": "percentPattern"
+      }
+    }
+  },
+  "@subtitleGenerationSummary": {
+    "description": "Counts of completed audio subtitle generation tasks by outcome.",
+    "placeholders": {
+      "completed": {
+        "type": "int"
+      },
+      "skipped": {
+        "type": "int"
+      },
+      "unsupported": {
+        "type": "int"
+      },
+      "failed": {
+        "type": "int"
+      },
+      "cancelled": {
+        "type": "int"
+      }
+    }
+  },
   "installUpdate": "立即安裝",
   "downloadingUpdate": "正在下載更新...",
   "downloadCompleted": "下載完成",

@@ -1473,6 +1473,77 @@
   "jpAsmrVerify": "完成网站验证",
   "jpAsmrVerificationFailed": "验证未完成。请重试，并保持相同的网络和代理。",
   "jpAsmrVerificationUnsupported": "当前平台不支持应用内验证。请更换网络或代理后重试。",
+  "subtitleGenerationTitle": "生成音频字幕",
+  "subtitleGenerateAll": "生成全部字幕",
+  "subtitleGenerate": "生成字幕",
+  "subtitleGenerationTranslationFailed": "原文已保存。翻译失败，可重试翻译。",
+  "subtitleGenerationRetryTranslation": "重试翻译",
+  "subtitleGenerationTranslationConfirm": "首次使用需下载约 661 MB 的模型。缺少完整音频时，应用会自动下载。语音识别在本机完成。应用会将字幕文字发给所选翻译源，失败时会尝试备用翻译源。",
+  "subtitleGenerationDescription": "在本机识别日语，原文保存在字幕库。译文沿用设置中的目标语言和自动保存选项。",
+  "subtitleGenerationQueued": "等待生成",
+  "subtitleGenerationChecking": "检查已有字幕",
+  "subtitleGenerationDownloadingAudio": "下载完整音频",
+  "subtitleGenerationDownloadingModel": "下载识别模型",
+  "subtitleGenerationTranscribing": "识别日语",
+  "subtitleGenerationSaving": "保存字幕",
+  "subtitleGenerationCompleted": "已生成",
+  "subtitleGenerationSkipped": "已有字幕",
+  "subtitleGenerationUnsupported": "不支持此音频格式",
+  "subtitleGenerationCancelled": "已取消",
+  "subtitleGenerationCancelAll": "取消全部",
+  "subtitleGenerationCloseHint": "关闭此面板后任务继续。",
+  "subtitleGenerationFailed": "{stage}失败，请重试。",
+  "subtitleGenerationProgress": "{stage} · {progress}",
+  "subtitleGenerationSummary": "已生成 {completed} · 已有字幕 {skipped} · 不支持 {unsupported} · 失败 {failed} · 取消 {cancelled}",
+  "@subtitleGenerationTitle": {
+    "description": "Title of local audio subtitle generation progress panel."
+  },
+  "@subtitleGenerateAll": {
+    "description": "Audio tab action applying to all audio in the current filtered list."
+  },
+  "@subtitleGenerationDescription": {
+    "description": "Explains local Japanese recognition, first-use model download, supported formats and automatic translation."
+  },
+  "@subtitleGenerationFailed": {
+    "description": "Failed task with the processing stage where it stopped.",
+    "placeholders": {
+      "stage": {
+        "type": "String"
+      }
+    }
+  },
+  "@subtitleGenerationProgress": {
+    "description": "Current processing stage and localized percentage.",
+    "placeholders": {
+      "stage": {
+        "type": "String"
+      },
+      "progress": {
+        "type": "double",
+        "format": "percentPattern"
+      }
+    }
+  },
+  "@subtitleGenerationSummary": {
+    "description": "Counts of completed audio subtitle generation tasks by outcome.",
+    "placeholders": {
+      "completed": {
+        "type": "int"
+      },
+      "skipped": {
+        "type": "int"
+      },
+      "unsupported": {
+        "type": "int"
+      },
+      "failed": {
+        "type": "int"
+      },
+      "cancelled": {
+        "type": "int"
+      }
+    }
+  },
   "installUpdate": "立即安装",
   "downloadingUpdate": "正在下载更新...",
   "downloadCompleted": "下载完成",

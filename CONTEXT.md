@@ -588,6 +588,12 @@ inactive lines on the Player Cover Page and Player Lyrics Page.
 A named motion style for Subtitle Spring Motion, describing its response and
 bounce. It is independent of subtitle font and line-height preferences.
 
+**Audio Subtitle Generation (音频字幕生成)**:
+在本机识别一段音频中的日语语音，生成带时间轴的原文字幕。
+
+**Generated Subtitle Translation (生成字幕翻译)**:
+使用所选翻译源，将识别出的原文字幕翻译成目标语言。译文沿用原文字幕的时间轴。
+
 **Translation Source (翻译源)**:
 The translation provider selected in Settings, with the app's existing fallback
 providers used when the selected provider fails.

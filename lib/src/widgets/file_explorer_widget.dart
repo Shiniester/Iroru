@@ -12,6 +12,7 @@ import '../models/download_task.dart';
 import '../providers/auth_provider.dart';
 import '../providers/download_provider.dart';
 import '../providers/audio_provider.dart';
+import '../providers/audio_subtitle_generation_provider.dart';
 import '../providers/lyric_provider.dart';
 import '../providers/settings_provider.dart';
 import '../services/download_service.dart';
@@ -41,9 +42,11 @@ import 'file_tree_view.dart';
 import 'file_explorer_tree_panel.dart';
 import 'app_bottom_dock_transition.dart';
 import 'app_navigation_scope.dart';
+import 'audio_subtitle_generation_sheet.dart';
 import 'work_image_reader.dart';
 import 'work_resource_tabs.dart';
 import 'work_detail/recommendation_section.dart';
+import 'lyric_translation_confirmation.dart';
 import 'manual_subtitle_load_flow.dart';
 import 'text_preview_screen.dart';
 import 'pdf_preview_screen.dart';
@@ -699,13 +702,49 @@ class _FileExplorerWidgetState extends ConsumerState<FileExplorerWidget> {
     return 'https://$host';
   }
 
+  Future<void> _generateSubtitles(List<PlayerAudioVariant> variants) async {
+    if (!mounted) return;
+    try {
+      final started = await ref
+          .read(audioSubtitleActionsProvider)
+          .startWork(
+            work: _work,
+            fileTree: _rootFiles,
+            variants: variants,
+            downloadedFiles: _downloadedFiles,
+            fileRelativePaths: _fileRelativePaths,
+            beforeGenerate: () =>
+                confirmLyricTranslationIfNeeded(context, forGeneration: true),
+          );
+      if (!mounted || !started) return;
+      await showAudioSubtitleGenerationSheet(context);
+    } catch (error) {
+      if (!mounted) return;
+      SnackBarUtil.showError(context, error.toString());
+    }
+  }
+
   Future<void> _showFileActionMenu(
     dynamic file,
     String displayTitle,
     String parentPath, {
     List<dynamic>? audioFiles,
+    List<PlayerAudioVariant>? subtitleVariants,
   }) async {
     final isAudio = FileIconUtils.isAudioFile(file);
+    final generationVariants =
+        subtitleVariants ??
+        const PlayerAudioVariantClassifier().selectBest(
+          _audioVariants,
+          preference: ref.read(audioFormatPreferenceProvider),
+        );
+    final selectedVariant = generationVariants
+        .where(
+          (variant) =>
+              identical(variant.source, file) &&
+              variant.parentPath == parentPath,
+        )
+        .firstOrNull;
     await showBottomSheetMenu<void>(
       context: context,
       children: [
@@ -714,6 +753,26 @@ class _FileExplorerWidgetState extends ConsumerState<FileExplorerWidget> {
             mainAxisSize: MainAxisSize.min,
             children: [
               if (isAudio) ...[
+                if (selectedVariant != null)
+                  ListTile(
+                    key: const ValueKey('file-action-generate-subtitles'),
+                    leading: const Icon(Icons.subtitles_outlined),
+                    title: Text(S.of(context).subtitleGenerate),
+                    onTap: () {
+                      Navigator.of(sheetContext).pop();
+                      _generateSubtitles([selectedVariant]);
+                    },
+                  ),
+                if (generationVariants.isNotEmpty)
+                  ListTile(
+                    key: const ValueKey('file-action-generate-all-subtitles'),
+                    leading: const Icon(Icons.playlist_add_check),
+                    title: Text(S.of(context).subtitleGenerateAll),
+                    onTap: () {
+                      Navigator.of(sheetContext).pop();
+                      _generateSubtitles(generationVariants);
+                    },
+                  ),
                 ListTile(
                   key: const ValueKey('file-action-add-to-queue'),
                   leading: const Icon(Icons.playlist_add),
@@ -1111,8 +1170,14 @@ class _FileExplorerWidgetState extends ConsumerState<FileExplorerWidget> {
       onPlayAudio: (file, path, files) =>
           _playAudioFile(file, path, audioFiles: files),
       onPlayVideo: (file, path) => unawaited(_playVideo(file, path)),
-      onAudioLongPress: (file, title, path, files) =>
-          _showFileActionMenu(file, title, path, audioFiles: files),
+      onAudioLongPress: (file, title, path, files, variants) =>
+          _showFileActionMenu(
+            file,
+            title,
+            path,
+            audioFiles: files,
+            subtitleVariants: variants,
+          ),
       onFileTap: _handleFileTap,
       displayNameFor: _getDisplayName,
       metadataBuilder: _buildFileMetadata,

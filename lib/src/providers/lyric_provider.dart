@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' show Locale;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:dio/dio.dart';
 import 'package:path/path.dart' as path;
 
 import '../models/lyric.dart';
@@ -13,6 +14,8 @@ import '../services/download_service.dart';
 import '../services/local_work_metadata_service.dart';
 import '../services/offline_local_file_scanner.dart';
 import '../services/subtitle_library_service.dart';
+import '../services/generated_subtitle_store.dart';
+import '../services/generated_subtitle_translation_service.dart';
 import '../services/work_subtitle_candidate_selector.dart';
 import '../services/log_service.dart';
 import '../utils/encoding_utils.dart';
@@ -211,6 +214,10 @@ class LyricController extends StateNotifier<LyricState> {
   String? _loadTrackKey;
   int _translationRequestId = 0;
   RemoteTextLease? _remoteTextLease;
+  final _generatedTranslations =
+      <(String, String), GeneratedSubtitleTranslation>{};
+
+  int get loadRequestId => _loadRequestId;
 
   LyricController(this.ref, {LyricState? initialState})
     : super(initialState ?? LyricState());
@@ -389,12 +396,30 @@ class LyricController extends StateNotifier<LyricState> {
         );
         return;
       }
-      final loaded = await _readAndParseLyric(
-        source,
-        requestId,
-        fileName: lyricFile['title'] ?? lyricFile['name'],
-      );
-      if (loaded != null) _setStateForLoadRequest(requestId, loaded);
+      try {
+        final loaded = await _readAndParseLyric(
+          source,
+          requestId,
+          fileName: lyricFile['title'] ?? lyricFile['name'],
+        );
+        if (loaded != null) _setStateForLoadRequest(requestId, loaded);
+      } on FormatException {
+        // An untimed text file may match the audio name even after generation.
+        if (!_isCurrentLoadRequest(requestId)) return;
+        final generated = await const GeneratedSubtitleStore().find(track);
+        if (!_isCurrentLoadRequest(requestId)) return;
+        if (generated == null) rethrow;
+        await _loadLyricFromLocalFile(
+          generated,
+          requestId,
+          source: LyricSourceDescriptor(
+            title: path.basename(generated),
+            type: LyricSourceType.subtitleLibrary,
+            localPath: generated,
+            workId: track.workId,
+          ),
+        );
+      }
     } catch (e) {
       if (_isCurrentLoadRequest(requestId)) _releaseRemoteTextLease();
       _log.captureOutput('[Lyric] 加载失败: $e');
@@ -454,6 +479,59 @@ class LyricController extends StateNotifier<LyricState> {
     state = LyricState();
   }
 
+  String? generatedTranslationContent(
+    String originalPath, {
+    required Locale targetLocale,
+  }) {
+    final translation =
+        _generatedTranslations[(
+          originalPath,
+          TranslationService.targetLanguageKey(targetLocale),
+        )];
+    return translation == null
+        ? null
+        : GeneratedSubtitleTranslationService.toSrt(translation.translated);
+  }
+
+  Future<void> showGeneratedTranslation(
+    AudioTrack track,
+    String originalPath,
+    GeneratedSubtitleTranslation translation, {
+    int? expectedLoadRequestId,
+  }) async {
+    final targetKey = TranslationService.targetLanguageKey(
+      translation.targetLocale,
+    );
+    _generatedTranslations[(originalPath, targetKey)] = translation;
+    if (expectedLoadRequestId == null) return;
+    bool canShow() {
+      if (!mounted) return false;
+      final current = ref.read(currentTrackProvider).valueOrNull;
+      return current != null &&
+          GeneratedSubtitleStore.audioIdentity(current) ==
+              GeneratedSubtitleStore.audioIdentity(track) &&
+          state.source?.localPath == originalPath &&
+          expectedLoadRequestId == _loadRequestId;
+    }
+
+    if (!canShow()) return;
+    final target = await ref.read(
+      effectiveTranslationTargetLocaleProvider.future,
+    );
+    if (!canShow() ||
+        targetKey != TranslationService.targetLanguageKey(target)) {
+      return;
+    }
+    _beginTranslationRequest();
+    state = state.copyWith(
+      translatedLyrics: translation.translated,
+      translatedSubtitlePath: translation.savedPath,
+      translatedTargetLanguage: targetKey,
+      showTranslated: true,
+      isTranslating: false,
+    );
+  }
+
   /// 调整字幕轴偏移
   void adjustTimelineOffset(Duration offset) {
     state = state.copyWith(timelineOffset: offset);
@@ -510,6 +588,48 @@ class LyricController extends StateNotifier<LyricState> {
     );
 
     try {
+      final originalPath = state.source?.localPath;
+      if (originalPath != null &&
+          GeneratedSubtitleStore.isGeneratedOriginalPath(originalPath)) {
+        final save = await ref
+            .read(autoSaveTranslatedLyricsProvider.notifier)
+            .resolvedEnabled();
+        final result = await GeneratedSubtitleTranslationService().translate(
+          originalPath,
+          targetLocale: target,
+          saveTranslation: save,
+          cancelToken: CancelToken(),
+          onProgress: (_) {},
+        );
+        _generatedTranslations[(originalPath, targetKey)] = result;
+        if (!_isCurrentTranslationRequest(requestId) ||
+            !_isCurrentLoadRequest(loadRequest) ||
+            !_isSameTrack(
+              currentTrack,
+              ref.read(currentTrackProvider).valueOrNull,
+            )) {
+          return null;
+        }
+        final currentTarget = await ref.read(
+          effectiveTranslationTargetLocaleProvider.future,
+        );
+        if (!_isCurrentTranslationRequest(requestId) ||
+            !_isCurrentLoadRequest(loadRequest)) {
+          return null;
+        }
+        if (targetKey != TranslationService.targetLanguageKey(currentTarget)) {
+          clearTranslation();
+          return null;
+        }
+        state = state.copyWith(
+          translatedLyrics: result.translated,
+          translatedSubtitlePath: result.savedPath,
+          translatedTargetLanguage: targetKey,
+          showTranslated: true,
+          isTranslating: false,
+        );
+        return result.savedPath;
+      }
       final translationService = TranslationService();
 
       // 收集需要翻译的文本（跳过空行和音符占位）
@@ -551,7 +671,8 @@ class LyricController extends StateNotifier<LyricState> {
         effectiveTranslationTargetLocaleProvider.future,
       );
       if (!_isCurrentTranslationRequest(requestId)) return null;
-      if (targetKey != TranslationService.targetLanguageKey(currentTarget)) {
+      if (targetKey !=
+          TranslationService.targetLanguageKey(currentTarget)) {
         clearTranslation();
         return null;
       }
@@ -770,17 +891,17 @@ class LyricController extends StateNotifier<LyricState> {
   // 手动加载字幕文件
   /// 从本地文件路径加载字幕（用于字幕库）
   Future<void> loadLyricFromLocalFile(String filePath) async {
-    final requestId = _beginLoadRequest(
-      track: ref.read(currentTrackProvider).valueOrNull,
-    );
+    final track = ref.read(currentTrackProvider).valueOrNull;
+    final requestId = _beginLoadRequest(track: track);
     await _loadLyricFromLocalFile(
       filePath,
       requestId,
+      expectedTrack: track,
       source: LyricSourceDescriptor(
         title: path.basename(filePath),
         type: LyricSourceType.localFile,
         localPath: filePath,
-        workId: ref.read(currentTrackProvider).valueOrNull?.workId,
+        workId: track?.workId,
       ),
     );
   }
@@ -788,6 +909,7 @@ class LyricController extends StateNotifier<LyricState> {
   Future<void> _loadLyricFromLocalFile(
     String filePath,
     int requestId, {
+    AudioTrack? expectedTrack,
     LyricSourceDescriptor? source,
   }) async {
     _releaseRemoteTextLease();
@@ -803,6 +925,15 @@ class LyricController extends StateNotifier<LyricState> {
             ),
         requestId,
       );
+      if (!_isCurrentLoadRequest(requestId)) return;
+      if (expectedTrack != null &&
+          !_isSameTrack(
+            expectedTrack,
+            ref.read(currentTrackProvider).valueOrNull,
+          )) {
+        clearLyrics();
+        return;
+      }
       if (loaded != null) _setStateForLoadRequest(requestId, loaded);
     } catch (e) {
       _log.captureOutput('[Lyric] 从本地文件加载字幕失败: $e');
@@ -964,6 +1095,42 @@ class LyricController extends StateNotifier<LyricState> {
       }
     }
     final lyrics = LyricParser.parse(content);
+    final canHaveTranslation =
+        localPath != null &&
+        (GeneratedSubtitleStore.isGeneratedOriginalPath(localPath) ||
+            _generatedTranslations.keys.any((key) => key.$1 == localPath));
+    final targetLocale = canHaveTranslation
+        ? await ref.read(effectiveTranslationTargetLocaleProvider.future)
+        : null;
+    if (!_isCurrentLoadRequest(requestId)) return null;
+    final targetKey = targetLocale == null
+        ? null
+        : TranslationService.targetLanguageKey(targetLocale);
+    final remembered = _generatedTranslations[(localPath, targetKey)];
+    var translatedPath =
+        remembered?.savedPath ??
+        (localPath == null || targetLocale == null
+            ? null
+            : await const GeneratedSubtitleStore().findTranslation(
+                localPath,
+                targetLocale: targetLocale,
+              ));
+    if (!_isCurrentLoadRequest(requestId)) return null;
+    List<LyricLine>? translated = remembered?.translated;
+    if (translated == null && translatedPath != null) {
+      translated = LyricParser.parse(await File(translatedPath).readAsString());
+      if (!_isCurrentLoadRequest(requestId)) return null;
+    }
+    if (translated != null) {
+      final currentTarget = await ref.read(
+        effectiveTranslationTargetLocaleProvider.future,
+      );
+      if (!_isCurrentLoadRequest(requestId)) return null;
+      if (targetKey != TranslationService.targetLanguageKey(currentTarget)) {
+        translated = null;
+        translatedPath = null;
+      }
+    }
     _log.captureOutput('[Lyric] 解析完成: ${lyrics.length} 行字幕');
     return LyricState(
       lyrics: lyrics,
@@ -971,6 +1138,10 @@ class LyricController extends StateNotifier<LyricState> {
       isLoading: false,
       lyricUrl: lyricUrl,
       source: source,
+      translatedLyrics: translated,
+      translatedSubtitlePath: translatedPath,
+      translatedTargetLanguage: translated == null ? null : targetKey,
+      showTranslated: translated != null,
     );
   }
 

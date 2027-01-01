@@ -4263,6 +4263,90 @@ class SZh extends S {
   String get jpAsmrVerificationUnsupported => '当前平台不支持应用内验证。请更换网络或代理后重试。';
 
   @override
+  String get subtitleGenerationTitle => '生成音频字幕';
+
+  @override
+  String get subtitleGenerateAll => '生成全部字幕';
+
+  @override
+  String get subtitleGenerate => '生成字幕';
+
+  @override
+  String get subtitleGenerationTranslationFailed => '原文已保存。翻译失败，可重试翻译。';
+
+  @override
+  String get subtitleGenerationRetryTranslation => '重试翻译';
+
+  @override
+  String get subtitleGenerationTranslationConfirm =>
+      '首次使用需下载约 661 MB 的模型。缺少完整音频时，应用会自动下载。语音识别在本机完成。应用会将字幕文字发给所选翻译源，失败时会尝试备用翻译源。';
+
+  @override
+  String get subtitleGenerationDescription =>
+      '在本机识别日语，原文保存在字幕库。译文沿用设置中的目标语言和自动保存选项。';
+
+  @override
+  String get subtitleGenerationQueued => '等待生成';
+
+  @override
+  String get subtitleGenerationChecking => '检查已有字幕';
+
+  @override
+  String get subtitleGenerationDownloadingAudio => '下载完整音频';
+
+  @override
+  String get subtitleGenerationDownloadingModel => '下载识别模型';
+
+  @override
+  String get subtitleGenerationTranscribing => '识别日语';
+
+  @override
+  String get subtitleGenerationSaving => '保存字幕';
+
+  @override
+  String get subtitleGenerationCompleted => '已生成';
+
+  @override
+  String get subtitleGenerationSkipped => '已有字幕';
+
+  @override
+  String get subtitleGenerationUnsupported => '不支持此音频格式';
+
+  @override
+  String get subtitleGenerationCancelled => '已取消';
+
+  @override
+  String get subtitleGenerationCancelAll => '取消全部';
+
+  @override
+  String get subtitleGenerationCloseHint => '关闭此面板后任务继续。';
+
+  @override
+  String subtitleGenerationFailed(String stage) {
+    return '$stage失败，请重试。';
+  }
+
+  @override
+  String subtitleGenerationProgress(String stage, double progress) {
+    final intl.NumberFormat progressNumberFormat =
+        intl.NumberFormat.percentPattern(localeName);
+    final String progressString = progressNumberFormat.format(progress);
+
+    return '$stage · $progressString';
+  }
+
+  @override
+  String subtitleGenerationSummary(
+    int completed,
+    int skipped,
+    int unsupported,
+    int failed,
+    int cancelled,
+  ) {
+    return '已生成 $completed · 已有字幕 $skipped · 不支持 $unsupported · 失败 $failed · 取消 $cancelled';
+  }
+
+  @override
   String get installUpdate => '立即安装';
 
   @override
@@ -9340,6 +9424,90 @@ class SZhHant extends SZh {
 
   @override
   String get jpAsmrVerificationUnsupported => '目前平台不支援應用程式內驗證。請更換網路或代理後重試。';
+
+  @override
+  String get subtitleGenerationTitle => '產生音訊字幕';
+
+  @override
+  String get subtitleGenerateAll => '產生全部字幕';
+
+  @override
+  String get subtitleGenerate => '產生字幕';
+
+  @override
+  String get subtitleGenerationTranslationFailed => '原文已儲存。翻譯失敗，可重試翻譯。';
+
+  @override
+  String get subtitleGenerationRetryTranslation => '重試翻譯';
+
+  @override
+  String get subtitleGenerationTranslationConfirm =>
+      '首次使用需下載約 661 MB 的模型。缺少完整音訊時，應用程式會自動下載。語音辨識在本機完成。應用程式會將字幕文字傳送至所選翻譯來源，失敗時會嘗試備用翻譯來源。';
+
+  @override
+  String get subtitleGenerationDescription =>
+      '在本機辨識日語，原文儲存在字幕庫。譯文沿用設定中的目標語言和自動儲存選項。';
+
+  @override
+  String get subtitleGenerationQueued => '等待產生';
+
+  @override
+  String get subtitleGenerationChecking => '檢查現有字幕';
+
+  @override
+  String get subtitleGenerationDownloadingAudio => '下載完整音訊';
+
+  @override
+  String get subtitleGenerationDownloadingModel => '下載辨識模型';
+
+  @override
+  String get subtitleGenerationTranscribing => '辨識日語';
+
+  @override
+  String get subtitleGenerationSaving => '儲存字幕';
+
+  @override
+  String get subtitleGenerationCompleted => '已產生';
+
+  @override
+  String get subtitleGenerationSkipped => '已有字幕';
+
+  @override
+  String get subtitleGenerationUnsupported => '不支援此音訊格式';
+
+  @override
+  String get subtitleGenerationCancelled => '已取消';
+
+  @override
+  String get subtitleGenerationCancelAll => '取消全部';
+
+  @override
+  String get subtitleGenerationCloseHint => '關閉此面板後任務繼續。';
+
+  @override
+  String subtitleGenerationFailed(String stage) {
+    return '$stage失敗，請重試。';
+  }
+
+  @override
+  String subtitleGenerationProgress(String stage, double progress) {
+    final intl.NumberFormat progressNumberFormat =
+        intl.NumberFormat.percentPattern(localeName);
+    final String progressString = progressNumberFormat.format(progress);
+
+    return '$stage · $progressString';
+  }
+
+  @override
+  String subtitleGenerationSummary(
+    int completed,
+    int skipped,
+    int unsupported,
+    int failed,
+    int cancelled,
+  ) {
+    return '已產生 $completed · 已有字幕 $skipped · 不支援 $unsupported · 失敗 $failed · 取消 $cancelled';
+  }
 
   @override
   String get installUpdate => '立即安裝';

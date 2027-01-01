@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:path/path.dart' as p;
 
 import '../utils/file_tree_utils.dart';
+import 'generated_subtitle_store.dart';
 import 'subtitle_language.dart';
 import 'subtitle_library_service.dart';
 import 'subtitle_long_path.dart';
@@ -41,6 +42,9 @@ class SubtitleAvailabilityScanner {
 
       await for (final entity in folder.list(recursive: true)) {
         if (entity is! File) continue;
+        if (GeneratedSubtitleStore.isGeneratedRelativePath(entity.path)) {
+          continue;
+        }
 
         final original = SubtitleLongPath.readFileSync(
           entity.path,
