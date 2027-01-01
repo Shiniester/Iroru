@@ -77,6 +77,48 @@ void main() {
   );
 
   test(
+    'downloads three segments concurrently and writes AAC in playlist order',
+    () async {
+      final requests = <RequestOptions>[];
+      final releaseEarlier = Completer<void>();
+      var active = 0;
+      var peak = 0;
+      dio = _dioFor(
+        requests,
+        segments: [
+          for (var i = 0; i < 5; i++)
+            _transportSegment(126000 + 90000 * i, frameMarkerBase: 46 * i),
+        ],
+        onSegment: (index) async {
+          active++;
+          if (active > peak) peak = active;
+          if (index < 2) {
+            await releaseEarlier.future.timeout(const Duration(seconds: 5));
+          } else if (index == 2) {
+            await pumpEventQueue();
+            Timer.run(releaseEarlier.complete);
+          }
+          active--;
+        },
+      );
+      final output = File('${tempDirectory.path}/parallel.aac');
+      final bytes = await JapaneseAsmrChapterDownloader(dio: dio).download(
+        playlistUrl: 'https://media.example/work.m3u8',
+        startTimeMs: 0,
+        endTimeMs: null,
+        outputFile: output,
+        cancellation: RemoteAssetCancellation(),
+      );
+
+      expect(peak, 3);
+      expect(bytes, 5 * 46 * 11);
+      expect(await output.readAsBytes(), [
+        for (var index = 0; index < 5 * 46; index++) ..._adtsFrame(index),
+      ]);
+    },
+  );
+
+  test(
     'uses the playlist end for a final chapter without an end time',
     () async {
       final requests = <RequestOptions>[];
@@ -167,9 +209,14 @@ void main() {
     final requests = <RequestOptions>[];
     dio = _dioFor(
       requests,
-      segments: [_transportSegment(126000)],
-      segmentCount: 1,
-      onSegment: cancellation.cancel,
+      segments: List.filled(5, _transportSegment(126000)),
+      onSegment: (index) async {
+        if (index == 0) {
+          await pumpEventQueue();
+          cancellation.cancel();
+        }
+        await cancellation.whenCancelled;
+      },
     );
     final output = File('${tempDirectory.path}/cancelled.aac');
 
@@ -183,6 +230,11 @@ void main() {
       ),
       throwsA(isA<HttpException>()),
     );
+    expect(requests.skip(1).map((request) => request.uri.path), [
+      '/segment-0.ts',
+      '/segment-1.ts',
+      '/segment-2.ts',
+    ]);
     expect(await output.exists(), isFalse);
   });
 
@@ -495,7 +547,7 @@ Dio _dioFor(
   List<RequestOptions> requests, {
   required List<Uint8List> segments,
   int? segmentCount,
-  void Function()? onSegment,
+  Future<void> Function(int index)? onSegment,
 }) {
   final count = segmentCount ?? segments.length;
   final playlist = [
@@ -509,7 +561,7 @@ Dio _dioFor(
     '#EXT-X-ENDLIST',
   ].join('\n');
   return Dio()
-    ..httpClientAdapter = _Adapter((request) {
+    ..httpClientAdapter = _Adapter((request) async {
       requests.add(request);
       if (request.uri.path == '/work.m3u8') {
         return ResponseBody.fromString(
@@ -520,12 +572,12 @@ Dio _dioFor(
           },
         );
       }
-      onSegment?.call();
       final segment = int.parse(
         request.uri.pathSegments.last
             .replaceFirst('segment-', '')
             .replaceFirst('.ts', ''),
       );
+      await onSegment?.call(segment);
       return ResponseBody.fromBytes(
         segments[segment],
         HttpStatus.ok,
@@ -539,7 +591,7 @@ Dio _dioFor(
 class _Adapter implements HttpClientAdapter {
   _Adapter(this.respond);
 
-  final ResponseBody Function(RequestOptions) respond;
+  final FutureOr<ResponseBody> Function(RequestOptions) respond;
 
   @override
   Future<ResponseBody> fetch(

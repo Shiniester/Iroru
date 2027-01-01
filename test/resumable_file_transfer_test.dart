@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:iroru/src/services/remote_asset_cache.dart';
 import 'package:iroru/src/services/resumable_file_transfer.dart';
@@ -20,6 +21,115 @@ void main() {
       await tempDirectory.delete(recursive: true);
     }
   });
+
+  test(
+    'parallel ranges preserve byte order and a contiguous resume point',
+    () async {
+      final partial = File('${tempDirectory.path}/track.flac.downloading');
+      final transport = _RangeTransport();
+      final transfer = ResumableFileTransfer(transport: transport);
+      final uri = Uri.parse('https://example.com/track.flac');
+      final cancellation = RemoteAssetCancellation();
+      final progress = <int>[];
+      await expectLater(
+        transfer.download(
+          uri: uri,
+          partialFile: partial,
+          cancellation: cancellation,
+          expectedAudio: true,
+          parallelRanges: true,
+          onProgress: (received, total) {
+            progress.add(received);
+            if (progress.length == 2) cancellation.cancel();
+          },
+        ),
+        throwsA(isA<HttpException>()),
+      );
+      expect(transport.peak, 3);
+      expect(transport.requests, hasLength(4));
+      expect(await partial.length(), progress.last);
+      expect(
+        listEquals(
+          await partial.readAsBytes(),
+          transport.data.sublist(0, progress.last),
+        ),
+        isTrue,
+      );
+
+      final result = await transfer.download(
+        uri: uri,
+        partialFile: partial,
+        cancellation: RemoteAssetCancellation(),
+        expectedAudio: true,
+        parallelRanges: true,
+      );
+      expect(transport.requests[4].headers['Range'], 'bytes=${progress.last}-');
+      expect(
+        transport.requests
+            .skip(1)
+            .every((r) => r.headers['If-Range'] == '"v1"'),
+        isTrue,
+      );
+      expect(result.totalBytes, transport.data.length);
+      expect(listEquals(await partial.readAsBytes(), transport.data), isTrue);
+    },
+  );
+
+  test(
+    'a large file without a version validator stays on one connection',
+    () async {
+      final partial = File('${tempDirectory.path}/track.flac.downloading');
+      final transport = _RangeTransport(withValidator: false);
+      await ResumableFileTransfer(transport: transport).download(
+        uri: Uri.parse('https://example.com/track.flac'),
+        partialFile: partial,
+        cancellation: RemoteAssetCancellation(),
+        expectedAudio: true,
+        parallelRanges: true,
+      );
+      expect(transport.requests.single.headers['Range'], isNull);
+      expect(listEquals(await partial.readAsBytes(), transport.data), isTrue);
+    },
+  );
+
+  test(
+    'a changed ETag during parallel download discards the old prefix',
+    () async {
+      final partial = File('${tempDirectory.path}/track.flac.downloading');
+      final transport = _RangeTransport(changeVersion: true);
+      await ResumableFileTransfer(transport: transport).download(
+        uri: Uri.parse('https://example.com/track.flac'),
+        partialFile: partial,
+        cancellation: RemoteAssetCancellation(),
+        expectedAudio: true,
+        parallelRanges: true,
+      );
+      expect(listEquals(await partial.readAsBytes(), transport.data), isTrue);
+      expect(transport.requests[4].headers['Range'], 'bytes=128-');
+      expect(transport.requests.last.headers['Range'], isNull);
+    },
+  );
+
+  test(
+    'cancelling on the final range does not complete the download',
+    () async {
+      final partial = File('${tempDirectory.path}/track.flac.downloading');
+      final cancellation = RemoteAssetCancellation();
+      await expectLater(
+        ResumableFileTransfer(transport: _RangeTransport()).download(
+          uri: Uri.parse('https://example.com/track.flac'),
+          partialFile: partial,
+          cancellation: cancellation,
+          expectedAudio: true,
+          parallelRanges: true,
+          onProgress: (received, total) {
+            if (received == total) cancellation.cancel();
+          },
+        ),
+        throwsA(isA<HttpException>()),
+      );
+    },
+  );
 
   test('resumes a download after the existing contiguous prefix', () async {
     final partial = File('${tempDirectory.path}/track.mp3.downloading');
@@ -550,6 +660,57 @@ Future<void> _seedPrefix(
       if (length != null) 'length': length,
     }),
   );
+}
+
+class _RangeTransport implements RemoteAssetTransport {
+  _RangeTransport({this.changeVersion = false, this.withValidator = true}) {
+    for (var i = 0; i < data.length; i++) {
+      data[i] = i % 251;
+    }
+  }
+
+  final bool changeVersion;
+  final bool withValidator;
+  final data = Uint8List(4 * 1024 * 1024 + 137);
+  final requests = <RemoteAssetTransportRequest>[];
+  int active = 0;
+  int peak = 0;
+
+  @override
+  Future<RemoteAssetResponse> open(RemoteAssetTransportRequest request) async {
+    requests.add(request);
+    if (changeVersion && requests.length == 2) data[0] = 255;
+    final range = request.headers['Range'];
+    final bounds = range?.substring('bytes='.length).split('-');
+    final start = bounds == null ? 0 : int.parse(bounds.first);
+    final bounded = bounds != null && bounds.last.isNotEmpty;
+    final end = bounded ? int.parse(bounds.last) + 1 : data.length;
+    if (bounded) {
+      active++;
+      if (active > peak) peak = active;
+      if (active == 1) {
+        await pumpEventQueue();
+      } else {
+        await Future<void>.value();
+      }
+      active--;
+    }
+    return RemoteAssetResponse(
+      statusCode: range == null ? 200 : 206,
+      contentLength: end - start,
+      headers: {
+        'accept-ranges': 'bytes',
+        if (withValidator)
+          'etag': changeVersion && requests.length > 1 ? '"v2"' : '"v1"',
+        if (range != null)
+          'content-range': 'bytes $start-${end - 1}/${data.length}',
+      },
+      stream: Stream.fromIterable([
+        if (!bounded) Uint8List.sublistView(data, start, start + 128),
+        Uint8List.sublistView(data, bounded ? start : start + 128, end),
+      ]),
+    );
+  }
 }
 
 class _TransferTransport implements RemoteAssetTransport {

@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
+import 'dart:typed_data';
 
 import 'package:path/path.dart' as p;
 
@@ -31,6 +33,7 @@ class ResumableFileTransfer {
     Map<String, String> headers = const {},
     String? sourceIdentity,
     bool expectedAudio = false,
+    bool parallelRanges = false,
     ResumableDownloadProgress? onProgress,
   }) async {
     final markerFile = _sourceMarkerFile(partialFile);
@@ -106,12 +109,23 @@ class ResumableFileTransfer {
       await response.stream.drain<void>();
       rethrow;
     }
-    if (plan.kind == ByteRangeResponseKind.partial &&
-        prefixLength > 0 &&
+    final returnedValidator = response.header(
+      _isStrongEtag(sourceMarker?.etag)
+          ? HttpHeaders.etagHeader
+          : HttpHeaders.lastModifiedHeader,
+    );
+    final versionChanged =
+        ifRange != null &&
+        returnedValidator != null &&
+        returnedValidator != ifRange;
+    final lengthChanged =
         sourceMarker?.length != null &&
         plan.sourceLength != null &&
-        sourceMarker!.length != plan.sourceLength) {
-      await response.stream.drain<void>();
+        sourceMarker!.length != plan.sourceLength;
+    if (plan.kind == ByteRangeResponseKind.partial &&
+        prefixLength > 0 &&
+        (versionChanged || lengthChanged)) {
+      await response.stream.listen((_) {}).cancel();
       await partialFile.delete();
       await _deleteSourceMarker(markerFile);
       return download(
@@ -121,6 +135,7 @@ class ResumableFileTransfer {
         headers: headers,
         sourceIdentity: sourceIdentity,
         expectedAudio: expectedAudio,
+        parallelRanges: parallelRanges,
         onProgress: onProgress,
       );
     }
@@ -204,12 +219,70 @@ class ResumableFileTransfer {
       onProgress?.call(retainedPrefix + received, plan.sourceLength);
     }
 
+    var resumeSequentially = false;
     try {
       for (final chunk in initialChunks) {
         await writeChunk(chunk);
       }
-      while (await iterator.moveNext()) {
-        await writeChunk(iterator.current);
+      final total = plan.sourceLength;
+      final validatorHeader =
+          _isStrongEtag(response.header(HttpHeaders.etagHeader))
+          ? HttpHeaders.etagHeader
+          : HttpHeaders.lastModifiedHeader;
+      final validator = response.header(validatorHeader);
+      if (parallelRanges &&
+          expectedAudio &&
+          total != null &&
+          total - retainedPrefix - received >= 2 * _rangeSize &&
+          validator != null &&
+          validator.isNotEmpty &&
+          (append ||
+              response.header(HttpHeaders.acceptRangesHeader)?.toLowerCase() ==
+                  'bytes')) {
+        await iterator.cancel();
+        final ranges = RemoteAssetCancellation();
+        unawaited(cancellation.whenCancelled.then((_) => ranges.cancel()));
+        final request = RemoteAssetTransportRequest(
+          uri: uri,
+          headers: {...requestHeaders, 'If-Range': validator},
+          cancellation: ranges,
+        );
+        try {
+          while (retainedPrefix + received < total) {
+            if (cancellation.isCancelled) {
+              throw const HttpException('File transfer cancelled');
+            }
+            final start = retainedPrefix + received;
+            final end = math.min(total, start + 3 * _rangeSize);
+            // Only commit a contiguous prefix so pause and resume keep working.
+            final chunks = await Future.wait([
+              for (var offset = start; offset < end; offset += _rangeSize)
+                _readRange(
+                  request,
+                  validatorHeader: validatorHeader,
+                  total: total,
+                  start: offset,
+                ),
+            ], eagerError: true);
+            for (final chunk in chunks) {
+              await writeChunk(chunk);
+            }
+          }
+        } on FileSystemException {
+          rethrow;
+        } on IOException {
+          if (cancellation.isCancelled) rethrow;
+          resumeSequentially = true;
+        } on FormatException {
+          if (cancellation.isCancelled) rethrow;
+          resumeSequentially = true;
+        } finally {
+          ranges.cancel();
+        }
+      } else {
+        while (await iterator.moveNext()) {
+          await writeChunk(iterator.current);
+        }
       }
       await output.flush();
     } finally {
@@ -219,6 +292,20 @@ class ResumableFileTransfer {
         if (await partialFile.exists()) await partialFile.delete();
         await _deleteSourceMarker(markerFile);
       }
+    }
+    if (cancellation.isCancelled) {
+      throw const HttpException('File transfer cancelled');
+    }
+    if (resumeSequentially) {
+      return download(
+        uri: uri,
+        partialFile: partialFile,
+        cancellation: cancellation,
+        headers: headers,
+        sourceIdentity: sourceIdentity,
+        expectedAudio: expectedAudio,
+        onProgress: onProgress,
+      );
     }
     if (plan.responseLength != null && received != plan.responseLength) {
       throw const HttpException('File transfer ended before declared length');
@@ -230,6 +317,62 @@ class ResumableFileTransfer {
     }
     await _deleteSourceMarker(markerFile);
     return ResumableFileTransferResult(totalBytes: totalLength);
+  }
+
+  static const _rangeSize = 1024 * 1024;
+
+  Future<Uint8List> _readRange(
+    RemoteAssetTransportRequest request, {
+    required String validatorHeader,
+    required int total,
+    required int start,
+  }) async {
+    final end = math.min(total, start + _rangeSize);
+    final response = await _transport.open(
+      RemoteAssetTransportRequest(
+        uri: request.uri,
+        headers: {...request.headers, 'Range': 'bytes=$start-${end - 1}'},
+        cancellation: request.cancellation,
+      ),
+    );
+    try {
+      final plan = resolveByteRangeResponse(
+        statusCode: response.statusCode,
+        requestedStart: start,
+        requestedEndExclusive: end,
+        contentLength: response.contentLength,
+        contentRange: response.header(HttpHeaders.contentRangeHeader),
+      );
+      final returnedValidator = response.header(validatorHeader);
+      if (plan.kind != ByteRangeResponseKind.partial ||
+          plan.sourceLength != total ||
+          plan.responseLength != end - start ||
+          (returnedValidator != null &&
+              returnedValidator != request.headers['If-Range']) ||
+          response
+                  .header(HttpHeaders.contentTypeHeader)
+                  ?.toLowerCase()
+                  .startsWith('text/html') ==
+              true) {
+        throw const FormatException('Invalid audio range response');
+      }
+    } catch (_) {
+      await response.stream.listen((_) {}).cancel();
+      rethrow;
+    }
+    final bytes = Uint8List(end - start);
+    var length = 0;
+    await for (final chunk in response.stream) {
+      if (length + chunk.length > bytes.length) {
+        throw const FormatException('Audio range exceeded declared length');
+      }
+      bytes.setRange(length, length + chunk.length, chunk);
+      length += chunk.length;
+    }
+    if (length != bytes.length || _looksLikeHtml([bytes])) {
+      throw const FormatException('Incomplete or invalid audio range');
+    }
+    return bytes;
   }
 
   Future<bool> _prefixMatches({
@@ -290,7 +433,7 @@ class ResumableFileTransfer {
   bool _looksLikeHtml(List<List<int>> chunks) {
     final prefix = <int>[];
     for (final chunk in chunks) {
-      prefix.addAll(chunk);
+      prefix.addAll(chunk.take(128 - prefix.length));
       if (prefix.length >= 128) break;
     }
     final text = ascii

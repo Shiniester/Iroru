@@ -62,6 +62,7 @@ class JapaneseAsmrChapterDownloader {
     required File outputFile,
     required RemoteAssetCancellation cancellation,
     Future<String> Function(String url)? resolveOriginalDownloadUrl,
+    bool parallel = true,
     JapaneseAsmrChapterProgress? onProgress,
   }) async {
     if (originalDownloadUrl != null && originalDownloadUrl.trim().isNotEmpty) {
@@ -86,6 +87,7 @@ class JapaneseAsmrChapterDownloader {
           sourceIdentity: outputFile.path,
           headers: japaneseAsmrRequestHeaders,
           expectedAudio: true,
+          parallelRanges: parallel,
           onProgress: onProgress,
         );
         _checkCancelled(cancellation);
@@ -121,6 +123,7 @@ class JapaneseAsmrChapterDownloader {
       endTimeMs: endTimeMs,
       outputFile: outputFile,
       cancellation: cancellation,
+      parallel: parallel,
       onProgress: onProgress,
     );
     return JapaneseAsmrChapterDownloadResult(
@@ -136,6 +139,7 @@ class JapaneseAsmrChapterDownloader {
     required int? endTimeMs,
     required File outputFile,
     required RemoteAssetCancellation cancellation,
+    bool parallel = true,
     JapaneseAsmrChapterProgress? onProgress,
   }) async {
     if (startTimeMs < 0 || (endTimeMs != null && endTimeMs <= startTimeMs)) {
@@ -203,20 +207,23 @@ class JapaneseAsmrChapterDownloader {
       var writtenDurationTicks = 0;
       var writtenBytes = 0;
 
-      for (final segment in selectedSegments) {
+      final batchSize = parallel ? 3 : 1;
+      var batch = <List<int>>[];
+      for (var i = 0; i < selectedSegments.length; i++) {
         _checkCancelled(cancellation);
-        final segmentResponse = await _dio.get<List<int>>(
-          segment.uri.toString(),
-          cancelToken: cancelToken,
-          options: Options(
-            responseType: ResponseType.bytes,
-            headers: japaneseAsmrRequestHeaders,
-          ),
-        );
-        final segmentBytes = segmentResponse.data;
-        if (segmentBytes == null || _looksLikeHtml(segmentBytes)) {
-          throw const HttpException('Japanese ASMR segment returned HTML');
+        if (i % batchSize == 0) {
+          // Future.wait keeps playlist order even if later segments arrive first.
+          batch = await Future.wait(
+            selectedSegments
+                .skip(i)
+                .take(batchSize)
+                .map((segment) => _fetchSegment(segment, cancelToken)),
+            eagerError: true,
+          );
+          _checkCancelled(cancellation);
         }
+        final segment = selectedSegments[i];
+        final segmentBytes = batch[i % batchSize];
         final frames = _decodeTransportStream(segmentBytes, cancellation);
         if (frames.isEmpty) {
           throw const FormatException(
@@ -255,7 +262,6 @@ class JapaneseAsmrChapterDownloader {
           writtenBytes += segmentOutputBytes.length;
           writtenDurationTicks += segmentDurationTicks;
         }
-        await output.flush();
         if (chapterDurationTicks > 0 && writtenDurationTicks > 0) {
           final estimate =
               (writtenBytes * chapterDurationTicks / writtenDurationTicks)
@@ -269,6 +275,7 @@ class JapaneseAsmrChapterDownloader {
         }
       }
 
+      _checkCancelled(cancellation);
       if (writtenBytes == 0) {
         throw const FormatException('Chapter interval contains no AAC frames');
       }
@@ -284,11 +291,31 @@ class JapaneseAsmrChapterDownloader {
       }
       rethrow;
     } finally {
+      if (!outputComplete) cancelToken.cancel('Chapter download stopped');
       await output?.close();
       if (!outputComplete && await outputFile.exists()) {
         await outputFile.delete();
       }
     }
+  }
+
+  Future<List<int>> _fetchSegment(
+    _HlsSegment segment,
+    CancelToken token,
+  ) async {
+    final response = await _dio.get<List<int>>(
+      segment.uri.toString(),
+      cancelToken: token,
+      options: Options(
+        responseType: ResponseType.bytes,
+        headers: japaneseAsmrRequestHeaders,
+      ),
+    );
+    final bytes = response.data;
+    if (bytes == null || _looksLikeHtml(bytes)) {
+      throw const HttpException('Japanese ASMR segment returned HTML');
+    }
+    return bytes;
   }
 
   _HlsPlaylist _parsePlaylist(String source, Uri playlistUri) {
