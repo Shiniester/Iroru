@@ -106,120 +106,6 @@ class PreferencesScreen extends ConsumerWidget {
     );
   }
 
-  void _showTranslationSourceDialog(BuildContext pageContext, WidgetRef ref) {
-    final currentSource = ref.read(translationSourceProvider);
-
-    showDialog(
-      context: pageContext,
-      builder: (dialogContext) => CommonOptionDialog<TranslationSource>(
-        title: S.of(dialogContext).translationSourceSettings,
-        icon: Icons.translate,
-        description: S.of(dialogContext).selectTranslationProvider,
-        value: currentSource,
-        options: [
-          for (final source in TranslationSource.values)
-            RadioOption(
-              value: source,
-              title: Text(source.localizedName(dialogContext)),
-              subtitle: Text(
-                _getTranslationSourceDescription(dialogContext, source),
-              ),
-            ),
-        ],
-        onChanged: (value) async {
-          if (value == TranslationSource.llm) {
-            final llmSettings = ref.read(llmSettingsProvider);
-            if (llmSettings.apiKey.isEmpty) {
-              await showDialog(
-                context: dialogContext,
-                builder: (configContext) => AlertDialog(
-                  title: Text(S.of(configContext).needsConfiguration),
-                  content: Text(S.of(configContext).llmConfigRequiredMessage),
-                  actions: [
-                    TextButton(
-                      onPressed: () => Navigator.pop(configContext),
-                      child: Text(S.of(configContext).cancel),
-                    ),
-                    TextButton(
-                      onPressed: () async {
-                        final navigator = Navigator.of(configContext);
-                        navigator.pop();
-                        navigator.pop();
-                        await Navigator.of(pageContext).push(
-                          MaterialPageRoute(
-                            builder: (context) => const LLMSettingsScreen(),
-                          ),
-                        );
-
-                        final newSettings = ref.read(llmSettingsProvider);
-                        if (newSettings.apiKey.isNotEmpty &&
-                            pageContext.mounted) {
-                          ref
-                              .read(translationSourceProvider.notifier)
-                              .updateSource(TranslationSource.llm);
-                          SnackBarUtil.showSuccess(
-                            pageContext,
-                            S.of(pageContext).autoSwitchedToLlm,
-                          );
-                        }
-                      },
-                      child: Text(S.of(configContext).goToConfigure),
-                    ),
-                  ],
-                ),
-              );
-              return false;
-            }
-          }
-
-          ref.read(translationSourceProvider.notifier).updateSource(value);
-          SnackBarUtil.showSuccess(
-            pageContext,
-            S.of(pageContext).setToValue(value.localizedName(pageContext)),
-          );
-          return true;
-        },
-      ),
-    );
-  }
-
-  void _showTranslationTargetLanguageDialog(
-    BuildContext pageContext,
-    WidgetRef ref,
-  ) {
-    final preferences = ref.read(translationLanguagePreferencesProvider);
-    const options = TranslationTargetLanguage.values;
-
-    showDialog(
-      context: pageContext,
-      builder: (dialogContext) => CommonOptionDialog<TranslationTargetLanguage>(
-        title: S.of(dialogContext).translationTargetLanguage,
-        icon: Icons.language,
-        description: S.of(dialogContext).selectTranslationTargetLanguage,
-        value: preferences.targetLanguage,
-        options: [
-          for (final language in options)
-            RadioOption(
-              value: language,
-              title: Text(language.localizedName(dialogContext)),
-            ),
-        ],
-        onChanged: (value) async {
-          await ref
-              .read(translationLanguagePreferencesProvider.notifier)
-              .updateTargetLanguage(value);
-          if (!pageContext.mounted) return false;
-          SnackBarUtil.showSuccess(
-            pageContext,
-            S.of(pageContext).setToValue(value.localizedName(pageContext)),
-          );
-          return true;
-        },
-      ),
-    );
-  }
-
-  /// 预加载阈值的当前展示文案
   String _preloadValueLabel(
     BuildContext context,
     PreloadNextSettings settings,
@@ -246,36 +132,9 @@ class PreferencesScreen extends ConsumerWidget {
     );
   }
 
-  String _getTranslationSourceDescription(
-    BuildContext context,
-    TranslationSource source,
-  ) {
-    final s = S.of(context);
-    switch (source) {
-      case TranslationSource.google:
-        return s.translationDescGoogle;
-      case TranslationSource.youdao:
-        return s.translationDescYoudao;
-      case TranslationSource.microsoft:
-        return s.translationDescMicrosoft;
-      case TranslationSource.llm:
-        return s.translationDescLlm;
-    }
-  }
-
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final priority = ref.watch(subtitleLibraryPriorityProvider);
-    final translationSource = ref.watch(translationSourceProvider);
-    final translationLanguagePreferences = ref.watch(
-      translationLanguagePreferencesProvider,
-    );
-    final autoSaveTranslatedLyrics = ref.watch(
-      autoSaveTranslatedLyricsProvider,
-    );
-    final autoTranslateWorkDetails = ref.watch(
-      autoTranslateWorkDetailsProvider,
-    );
     final autoSearchLastSubtitleQuery = ref.watch(
       autoSearchLastSubtitleQueryProvider,
     );
@@ -287,53 +146,9 @@ class PreferencesScreen extends ConsumerWidget {
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
-          SettingsSectionList(
-            children: [
-              SettingsNavigationTile(
-                icon: Icons.translate,
-                title: S.of(context).translationSource,
-                subtitle: S
-                    .of(context)
-                    .currentSettingLabel(
-                      translationSource.localizedName(context),
-                    ),
-                onTap: () => _showTranslationSourceDialog(context, ref),
-              ),
-              SettingsNavigationTile(
-                icon: Icons.language,
-                title: S.of(context).translationTargetLanguage,
-                subtitle: S
-                    .of(context)
-                    .currentSettingLabel(
-                      translationLanguagePreferences.targetLanguage
-                          .localizedName(context),
-                    ),
-                onTap: () => _showTranslationTargetLanguageDialog(context, ref),
-              ),
-              SettingsSwitchTile(
-                icon: Icons.save_alt,
-                title: S.of(context).autoSaveTranslatedLyrics,
-                subtitle: S.of(context).autoSaveTranslatedLyricsDesc,
-                value: autoSaveTranslatedLyrics,
-                onChanged: (enabled) => ref
-                    .read(autoSaveTranslatedLyricsProvider.notifier)
-                    .setEnabled(enabled),
-              ),
-              if (translationSource == TranslationSource.llm)
-                SettingsNavigationTile(
-                  icon: Icons.settings_input_component,
-                  title: S.of(context).llmSettings,
-                  subtitle: S.of(context).llmSettingsSubtitle,
-                  onTap: () {
-                    Navigator.of(context).push(
-                      MaterialPageRoute(
-                        builder: (context) => const LLMSettingsScreen(),
-                      ),
-                    );
-                  },
-                ),
-            ],
-          ),
+          const _TranslationSettingsSection(TranslationScope.general),
+          const SizedBox(height: 16),
+          const _TranslationSettingsSection(TranslationScope.subtitle),
           const SizedBox(height: 16),
           SettingsSectionList(
             children: [
@@ -416,7 +231,7 @@ class PreferencesScreen extends ConsumerWidget {
                 icon: Icons.translate,
                 title: S.of(context).autoTranslateWorkDetails,
                 subtitle: S.of(context).autoTranslateWorkDetailsDesc,
-                value: autoTranslateWorkDetails,
+                value: ref.watch(autoTranslateWorkDetailsProvider),
                 onChanged: (enabled) => ref
                     .read(autoTranslateWorkDetailsProvider.notifier)
                     .setEnabled(enabled),
@@ -1013,6 +828,227 @@ class ProxySettingsDialogState extends ConsumerState<ProxySettingsDialog> {
           ],
         ],
       ),
+    );
+  }
+}
+
+class _TranslationSettingsSection extends ConsumerWidget {
+  const _TranslationSettingsSection(this.scope);
+  final TranslationScope scope;
+  bool get isSubtitle => scope == TranslationScope.subtitle;
+  StateNotifierProvider<TranslationSourceNotifier, TranslationSource>
+  get _sourceProvider => isSubtitle
+      ? subtitleTranslationSourceProvider
+      : translationSourceProvider;
+  StateNotifierProvider<
+    TranslationLanguagePreferencesNotifier,
+    TranslationLanguagePreferences
+  >
+  get _languageProvider => isSubtitle
+      ? subtitleTranslationLanguagePreferencesProvider
+      : translationLanguagePreferencesProvider;
+  StateNotifierProvider<LLMSettingsNotifier, LLMSettings> get _llmProvider =>
+      isSubtitle ? subtitleLLMSettingsProvider : llmSettingsProvider;
+
+  void _showTranslationSourceDialog(BuildContext pageContext, WidgetRef ref) {
+    final currentSource = ref.read(_sourceProvider);
+
+    showDialog(
+      context: pageContext,
+      builder: (dialogContext) => CommonOptionDialog<TranslationSource>(
+        title: S.of(dialogContext).translationSourceSettings,
+        icon: Icons.translate,
+        description: S.of(dialogContext).selectTranslationProvider,
+        value: currentSource,
+        options: [
+          for (final source in TranslationSource.values)
+            RadioOption(
+              value: source,
+              title: Text(source.localizedName(dialogContext)),
+              subtitle: Text(
+                _getTranslationSourceDescription(dialogContext, source),
+              ),
+            ),
+        ],
+        onChanged: (value) async {
+          if (value == TranslationSource.llm) {
+            final llmSettings = ref.read(_llmProvider);
+            if (llmSettings.apiKey.isEmpty) {
+              await showDialog(
+                context: dialogContext,
+                builder: (configContext) => AlertDialog(
+                  title: Text(S.of(configContext).needsConfiguration),
+                  content: Text(S.of(configContext).llmConfigRequiredMessage),
+                  actions: [
+                    TextButton(
+                      onPressed: () => Navigator.pop(configContext),
+                      child: Text(S.of(configContext).cancel),
+                    ),
+                    TextButton(
+                      onPressed: () async {
+                        final navigator = Navigator.of(configContext);
+                        navigator.pop();
+                        navigator.pop();
+                        await Navigator.of(pageContext).push(
+                          MaterialPageRoute(
+                            builder: (context) =>
+                                LLMSettingsScreen(scope: scope),
+                          ),
+                        );
+
+                        if (!pageContext.mounted) return;
+                        final newSettings = ref.read(_llmProvider);
+                        if (newSettings.apiKey.isNotEmpty) {
+                          ref
+                              .read(_sourceProvider.notifier)
+                              .updateSource(TranslationSource.llm);
+                          SnackBarUtil.showSuccess(
+                            pageContext,
+                            S.of(pageContext).autoSwitchedToLlm,
+                          );
+                        }
+                      },
+                      child: Text(S.of(configContext).goToConfigure),
+                    ),
+                  ],
+                ),
+              );
+              return false;
+            }
+          }
+
+          ref.read(_sourceProvider.notifier).updateSource(value);
+          SnackBarUtil.showSuccess(
+            pageContext,
+            S.of(pageContext).setToValue(value.localizedName(pageContext)),
+          );
+          return true;
+        },
+      ),
+    );
+  }
+
+  void _showTranslationTargetLanguageDialog(
+    BuildContext pageContext,
+    WidgetRef ref,
+  ) {
+    final preferences = ref.read(_languageProvider);
+    const options = TranslationTargetLanguage.values;
+
+    showDialog(
+      context: pageContext,
+      builder: (dialogContext) => CommonOptionDialog<TranslationTargetLanguage>(
+        title: S.of(dialogContext).translationTargetLanguage,
+        icon: Icons.language,
+        description: S.of(dialogContext).selectTranslationTargetLanguage,
+        value: preferences.targetLanguage,
+        options: [
+          for (final language in options)
+            RadioOption(
+              value: language,
+              title: Text(language.localizedName(dialogContext)),
+            ),
+        ],
+        onChanged: (value) async {
+          await ref
+              .read(_languageProvider.notifier)
+              .updateTargetLanguage(value);
+          if (!pageContext.mounted) return false;
+          SnackBarUtil.showSuccess(
+            pageContext,
+            S.of(pageContext).setToValue(value.localizedName(pageContext)),
+          );
+          return true;
+        },
+      ),
+    );
+  }
+
+  /// 预加载阈值的当前展示文案
+  String _getTranslationSourceDescription(
+    BuildContext context,
+    TranslationSource source,
+  ) {
+    final s = S.of(context);
+    switch (source) {
+      case TranslationSource.google:
+        return s.translationDescGoogle;
+      case TranslationSource.youdao:
+        return s.translationDescYoudao;
+      case TranslationSource.microsoft:
+        return s.translationDescMicrosoft;
+      case TranslationSource.llm:
+        return s.translationDescLlm;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    ref.watch(_llmProvider);
+    final translationSource = ref.watch(_sourceProvider);
+    final translationLanguagePreferences = ref.watch(_languageProvider);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+          child: Text(
+            isSubtitle
+                ? S.of(context).subtitleTranslation
+                : S.of(context).generalTranslation,
+            style: Theme.of(context).textTheme.titleMedium,
+          ),
+        ),
+        SettingsSectionList(
+          children: [
+            SettingsNavigationTile(
+              icon: Icons.translate,
+              title: S.of(context).translationSource,
+              subtitle: S
+                  .of(context)
+                  .currentSettingLabel(
+                    translationSource.localizedName(context),
+                  ),
+              onTap: () => _showTranslationSourceDialog(context, ref),
+            ),
+            SettingsNavigationTile(
+              icon: Icons.language,
+              title: S.of(context).translationTargetLanguage,
+              subtitle: S
+                  .of(context)
+                  .currentSettingLabel(
+                    translationLanguagePreferences.targetLanguage.localizedName(
+                      context,
+                    ),
+                  ),
+              onTap: () => _showTranslationTargetLanguageDialog(context, ref),
+            ),
+            if (isSubtitle)
+              SettingsSwitchTile(
+                icon: Icons.save_alt,
+                title: S.of(context).autoSaveTranslatedLyrics,
+                subtitle: S.of(context).autoSaveTranslatedLyricsDesc,
+                value: ref.watch(autoSaveTranslatedLyricsProvider),
+                onChanged: (enabled) => ref
+                    .read(autoSaveTranslatedLyricsProvider.notifier)
+                    .setEnabled(enabled),
+              ),
+            if (translationSource == TranslationSource.llm)
+              SettingsNavigationTile(
+                icon: Icons.settings_input_component,
+                title: S.of(context).llmSettings,
+                subtitle: S.of(context).llmSettingsSubtitle,
+                onTap: () {
+                  Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (context) => LLMSettingsScreen(scope: scope),
+                    ),
+                  );
+                },
+              ),
+          ],
+        ),
+      ],
     );
   }
 }

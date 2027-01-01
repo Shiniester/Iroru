@@ -1027,6 +1027,12 @@ class SZh extends S {
   String get subtitlePrioritySettingSubtitle => '字幕库优先级';
 
   @override
+  String get generalTranslation => '普通翻译';
+
+  @override
+  String get subtitleTranslation => '字幕翻译';
+
+  @override
   String get translationSource => '翻译源';
 
   @override
@@ -6188,6 +6194,12 @@ class SZhHant extends SZh {
 
   @override
   String get subtitlePrioritySettingSubtitle => '字幕庫優先順序';
+
+  @override
+  String get generalTranslation => '一般翻譯';
+
+  @override
+  String get subtitleTranslation => '字幕翻譯';
 
   @override
   String get translationSource => '翻譯源';

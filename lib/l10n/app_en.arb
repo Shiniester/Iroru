@@ -522,6 +522,8 @@
   "llmTranslation": "LLM Translation",
   "goToConfigure": "Configure",
   "subtitlePrioritySettingSubtitle": "Subtitle library priority",
+  "generalTranslation": "General translation",
+  "subtitleTranslation": "Subtitle translation",
   "translationSource": "Translation Source",
   "llmSettings": "LLM Settings",
   "llmSettingsSubtitle": "API URL, key, and model",

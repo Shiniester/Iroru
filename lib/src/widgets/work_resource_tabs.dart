@@ -488,7 +488,7 @@ class _WorkResourceTabsState extends ConsumerState<WorkResourceTabs>
   Widget build(BuildContext context) {
     _updateResources(
       ref.watch(audioFormatPreferenceProvider),
-      ref.watch(effectiveTranslationTargetLocaleProvider).valueOrNull,
+      ref.watch(effectiveSubtitleTranslationTargetLocaleProvider).valueOrNull,
     );
     final showRecommendations =
         widget.recommendationBuilder != null &&

@@ -75,7 +75,7 @@ Future<Directory> _createPreviewRoot({
     AutoSaveTranslatedLyricsNotifier.preferenceKey: autoSaveTranslated,
   };
   if (source != null && translated != null) {
-    values['translation_cache_auto_en_${source.hashCode}'] = jsonEncode({
+    values['translation_cache_subtitle_auto_en_${source.hashCode}'] = jsonEncode({
       'translation': translated,
       'timestamp': DateTime.now().millisecondsSinceEpoch,
     });
@@ -205,7 +205,7 @@ void main() {
         listen: false,
       );
       await container
-          .read(translationLanguagePreferencesProvider.notifier)
+          .read(subtitleTranslationLanguagePreferencesProvider.notifier)
           .updateTargetLanguage(TranslationTargetLanguage.japanese);
       await _pumpUntilContent(tester, originalText);
       expect(
@@ -269,7 +269,7 @@ void main() {
         listen: false,
       );
       await container
-          .read(translationLanguagePreferencesProvider.notifier)
+          .read(subtitleTranslationLanguagePreferencesProvider.notifier)
           .updateTargetLanguage(TranslationTargetLanguage.japanese);
       await tester.pump();
       result.complete('Hello');
@@ -426,7 +426,7 @@ void main() {
       expect(container.read(lyricControllerProvider), same(playbackLyrics));
       expect(container.read(currentTrackProvider).valueOrNull, same(current));
       await container
-          .read(translationLanguagePreferencesProvider.notifier)
+          .read(subtitleTranslationLanguagePreferencesProvider.notifier)
           .updateTargetLanguage(TranslationTargetLanguage.japanese);
       await _pumpUntilContent(tester, originalText);
       expect(

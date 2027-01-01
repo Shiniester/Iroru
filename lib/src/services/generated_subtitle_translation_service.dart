@@ -4,6 +4,7 @@ import 'dart:ui';
 import 'package:dio/dio.dart';
 
 import '../models/lyric.dart';
+import '../providers/settings_provider.dart';
 import 'generated_subtitle_store.dart';
 import 'translation_service.dart';
 
@@ -41,7 +42,9 @@ class GeneratedSubtitleTranslationService {
   GeneratedSubtitleTranslationService({
     GeneratedSubtitleTranslator? translate,
     GeneratedSubtitleStore? store,
-  }) : _translate = translate ?? TranslationService().translateLongText,
+  }) : _translate =
+           translate ??
+           TranslationService(TranslationScope.subtitle).translateLongText,
        _store = store ?? const GeneratedSubtitleStore();
 
   final GeneratedSubtitleTranslator _translate;
@@ -96,13 +99,25 @@ class GeneratedSubtitleTranslationService {
     List<LyricLine> original,
     Future<String> Function(String text) translate,
   ) async {
-    final indexes = <int>[];
+    final indexes = <List<int>>[];
     final texts = <String>[];
-    for (var i = 0; i < original.length; i++) {
-      final text = original[i].text;
-      if (text.trim().isEmpty || text == '♪ - ♪') continue;
-      indexes.add(i);
-      texts.add(text.replaceAll(RegExp(r'[\r\n]+'), ' '));
+    var previous = const <String, int>{};
+    for (final cue in original) {
+      final parts = cue.text.split('\n');
+      final current = <String, int>{};
+      for (final part in parts) {
+        final text = part.trim();
+        if (text.isEmpty || text == '♪ - ♪') continue;
+        // A continuing voice spans several cues when the other side starts
+        // or stops speaking. Keep one translation across the overlap.
+        final prior = previous.length > 1 || parts.length > 1
+            ? previous[text]
+            : null;
+        current[text] = prior ?? texts.length;
+        if (prior == null) texts.add(text);
+      }
+      indexes.add(current.values.toList(growable: false));
+      previous = current;
     }
     if (texts.isEmpty) throw const FormatException('No subtitle text.');
     final text = await translate(texts.join('\n'));
@@ -113,11 +128,15 @@ class GeneratedSubtitleTranslationService {
         'Translation changed the subtitle line count.',
       );
     }
-    final translated = List<LyricLine>.of(original);
-    for (var i = 0; i < indexes.length; i++) {
-      translated[indexes[i]] = original[indexes[i]].copyWith(text: lines[i]);
-    }
-    return translated;
+    return [
+      for (var i = 0; i < original.length; i++)
+        if (indexes[i].isEmpty)
+          original[i]
+        else
+          original[i].copyWith(
+            text: indexes[i].map((index) => lines[index]).join('\n'),
+          ),
+    ];
   }
 
   static String toSrt(List<LyricLine> lyrics) {

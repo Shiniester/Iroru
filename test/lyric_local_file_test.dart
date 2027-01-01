@@ -67,7 +67,7 @@ void main() {
           TranslationLanguagePreferencesNotifier.keyTargetLanguage: 'zh_hans',
           AutoSaveTranslatedLyricsNotifier.preferenceKey: autoSave,
           StorageService.customDownloadPathKey: root.path,
-          'translation_cache_auto_zh_Hans_${sourceText.hashCode}': jsonEncode({
+          'translation_cache_subtitle_auto_zh_Hans_${sourceText.hashCode}': jsonEncode({
             'translation': translatedText,
             'timestamp': DateTime.now().millisecondsSinceEpoch,
           }),
@@ -101,7 +101,7 @@ void main() {
           await root.delete(recursive: true);
         });
         await container.read(currentTrackProvider.future);
-        await container.read(effectiveTranslationTargetLocaleProvider.future);
+        await container.read(effectiveSubtitleTranslationTargetLocaleProvider.future);
         final controller = container.read(lyricControllerProvider.notifier);
         await controller.loadLyricFromLocalFile(subtitle.path);
         final sourceLines = container.read(lyricControllerProvider).lyrics;

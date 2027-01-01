@@ -1,7 +1,7 @@
 import 'dart:io';
 import 'dart:ui';
 import 'package:dio/dio.dart';
-import 'package:shared_preferences/shared_preferences.dart';
+import '../providers/settings_provider.dart';
 import 'log_service.dart';
 import 'translation_service.dart';
 
@@ -10,6 +10,7 @@ class LLMTranslator {
 
   Future<String> translate(
     String text, {
+    TranslationScope scope = TranslationScope.general,
     String? sourceLang,
     Locale? locale,
     String? sourceLanguageName,
@@ -18,13 +19,12 @@ class LLMTranslator {
     if (text.isEmpty) return text;
 
     try {
-      final prefs = await SharedPreferences.getInstance();
-      final apiUrl = prefs.getString('llm_settings_api_url') ??
-          'https://api.openai.com/v1/chat/completions';
-      final apiKey = prefs.getString('llm_settings_api_key') ?? '';
-      final model = prefs.getString('llm_settings_model') ?? 'gpt-3.5-turbo';
-      final savedPrompt = prefs.getString('llm_settings_prompt');
-      final useDefaultPrompt = savedPrompt == null ||
+      final settings = LLMSettings.load(await translationPreferences(), scope);
+      final apiUrl = settings.apiUrl;
+      final apiKey = settings.apiKey;
+      final model = settings.model;
+      final savedPrompt = settings.prompt;
+      final useDefaultPrompt =
           savedPrompt.isEmpty ||
           TranslationService.isGeneratedDefaultLLMPrompt(savedPrompt);
       final prompt = useDefaultPrompt

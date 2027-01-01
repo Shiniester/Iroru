@@ -2026,6 +2026,18 @@ abstract class S {
   /// **'Subtitle library priority'**
   String get subtitlePrioritySettingSubtitle;
 
+  /// No description provided for @generalTranslation.
+  ///
+  /// In en, this message translates to:
+  /// **'General translation'**
+  String get generalTranslation;
+
+  /// No description provided for @subtitleTranslation.
+  ///
+  /// In en, this message translates to:
+  /// **'Subtitle translation'**
+  String get subtitleTranslation;
+
   /// No description provided for @translationSource.
   ///
   /// In en, this message translates to:

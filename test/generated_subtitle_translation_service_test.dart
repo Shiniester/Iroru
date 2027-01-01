@@ -21,6 +21,41 @@ void main() {
   });
   tearDown(() => directory.delete(recursive: true));
 
+  test(
+    'translates overlapping voices once and restores each timed line',
+    () async {
+      final cues = LyricParser.parse(
+        '1\n00:00:00,000 --> 00:00:01,000\n右の声\n\n'
+        '2\n00:00:01,000 --> 00:00:02,000\n左の声\n右の声\n\n'
+        '3\n00:00:02,000 --> 00:00:03,000\n左の声\n',
+      );
+      final translated =
+          await GeneratedSubtitleTranslationService.translateCues(cues, (
+            text,
+          ) async {
+            expect(text, '右の声\n左の声');
+            return 'Right\nLeft';
+          });
+      final saved = GeneratedSubtitleTranslationService.toSrt(translated);
+      final restored = LyricParser.parse(saved);
+      expect(restored.map((line) => line.text), [
+        'Right',
+        'Left\nRight',
+        'Left',
+      ]);
+      expect(restored.map((line) => line.startTime.inSeconds), [0, 1, 2]);
+      expect(restored.map((line) => line.endTime.inSeconds), [1, 2, 3]);
+      expect(cues[1].text, '左の声\n右の声');
+      await expectLater(
+        GeneratedSubtitleTranslationService.translateCues(
+          cues,
+          (_) async => 'Mixed',
+        ),
+        throwsFormatException,
+      );
+    },
+  );
+
   for (final save in [false, true]) {
     test(
       'translates all cues with timestamps and save preference $save',

@@ -316,7 +316,7 @@ class LyricController extends StateNotifier<LyricState> {
 
     try {
       final targetLocale = await ref.read(
-        effectiveTranslationTargetLocaleProvider.future,
+        effectiveSubtitleTranslationTargetLocaleProvider.future,
       );
       if (!_isCurrentLoadRequest(requestId)) return;
       final lyricFile = _findLyricFile(track, allFiles, targetLocale);
@@ -516,7 +516,7 @@ class LyricController extends StateNotifier<LyricState> {
 
     if (!canShow()) return;
     final target = await ref.read(
-      effectiveTranslationTargetLocaleProvider.future,
+      effectiveSubtitleTranslationTargetLocaleProvider.future,
     );
     if (!canShow() ||
         targetKey != TranslationService.targetLanguageKey(target)) {
@@ -547,7 +547,7 @@ class LyricController extends StateNotifier<LyricState> {
     if (state.lyrics.isEmpty || state.isTranslating) return;
     final loadRequest = _loadRequestId;
     final target = await ref.read(
-      effectiveTranslationTargetLocaleProvider.future,
+      effectiveSubtitleTranslationTargetLocaleProvider.future,
     );
     if (!_isCurrentLoadRequest(loadRequest)) return;
     if (state.isTranslated &&
@@ -565,7 +565,7 @@ class LyricController extends StateNotifier<LyricState> {
     if (state.lyrics.isEmpty || state.isTranslating) return null;
     final loadRequest = _loadRequestId;
     final target = await ref.read(
-      effectiveTranslationTargetLocaleProvider.future,
+      effectiveSubtitleTranslationTargetLocaleProvider.future,
     );
     if (!_isCurrentLoadRequest(loadRequest)) return null;
     final targetKey = TranslationService.targetLanguageKey(target);
@@ -611,7 +611,7 @@ class LyricController extends StateNotifier<LyricState> {
           return null;
         }
         final currentTarget = await ref.read(
-          effectiveTranslationTargetLocaleProvider.future,
+          effectiveSubtitleTranslationTargetLocaleProvider.future,
         );
         if (!_isCurrentTranslationRequest(requestId) ||
             !_isCurrentLoadRequest(loadRequest)) {
@@ -630,7 +630,7 @@ class LyricController extends StateNotifier<LyricState> {
         );
         return result.savedPath;
       }
-      final translationService = TranslationService();
+      final translationService = TranslationService(TranslationScope.subtitle);
 
       // 收集需要翻译的文本（跳过空行和音符占位）
       final textsToTranslate = <String>[];
@@ -668,7 +668,7 @@ class LyricController extends StateNotifier<LyricState> {
       );
       if (!_isCurrentTranslationRequest(requestId)) return null;
       final currentTarget = await ref.read(
-        effectiveTranslationTargetLocaleProvider.future,
+        effectiveSubtitleTranslationTargetLocaleProvider.future,
       );
       if (!_isCurrentTranslationRequest(requestId)) return null;
       if (targetKey !=
@@ -1100,7 +1100,7 @@ class LyricController extends StateNotifier<LyricState> {
         (GeneratedSubtitleStore.isGeneratedOriginalPath(localPath) ||
             _generatedTranslations.keys.any((key) => key.$1 == localPath));
     final targetLocale = canHaveTranslation
-        ? await ref.read(effectiveTranslationTargetLocaleProvider.future)
+        ? await ref.read(effectiveSubtitleTranslationTargetLocaleProvider.future)
         : null;
     if (!_isCurrentLoadRequest(requestId)) return null;
     final targetKey = targetLocale == null
@@ -1123,7 +1123,7 @@ class LyricController extends StateNotifier<LyricState> {
     }
     if (translated != null) {
       final currentTarget = await ref.read(
-        effectiveTranslationTargetLocaleProvider.future,
+        effectiveSubtitleTranslationTargetLocaleProvider.future,
       );
       if (!_isCurrentLoadRequest(requestId)) return null;
       if (targetKey != TranslationService.targetLanguageKey(currentTarget)) {
@@ -1353,7 +1353,7 @@ final fileListControllerProvider =
 final lyricControllerProvider =
     StateNotifierProvider<LyricController, LyricState>((ref) {
       final controller = LyricController(ref);
-      ref.listen(effectiveTranslationTargetLocaleProvider, (_, next) {
+      ref.listen(effectiveSubtitleTranslationTargetLocaleProvider, (_, next) {
         final target = next.valueOrNull;
         if (target != null) controller.clearTranslationForOtherTarget(target);
       });

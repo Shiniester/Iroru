@@ -32,6 +32,51 @@ void main() {
   });
 
   test(
+    'general and subtitle translations use separate sources and caches',
+    () async {
+      final prefs = await translationPreferences();
+      const scope = TranslationScope.subtitle;
+      await prefs.setString(scope.sourceKey, 'llm');
+      await prefs.setString(
+        '${scope.llmPrefix}api_url',
+        'https://subtitle.example.com/chat',
+      );
+      await prefs.setString('${scope.llmPrefix}api_key', 'subtitle-key');
+      network.responseFor = (uri) => switch (uri.host) {
+        'dict.youdao.com' => _FakeReply.json(200, {
+          'translateResult': [
+            [
+              {'tgt': 'Hello'},
+            ],
+          ],
+        }),
+        'subtitle.example.com' => _FakeReply.json(200, {
+          'choices': [
+            {
+              'message': {'content': 'Hi'},
+            },
+          ],
+        }),
+        _ => null,
+      };
+      for (var i = 0; i < 2; i++) {
+        expect(
+          await TranslationService().translate('こんにちは', sourceLang: 'ja'),
+          'Hello',
+        );
+        expect(
+          await TranslationService(scope).translate('こんにちは', sourceLang: 'ja'),
+          'Hi',
+        );
+      }
+      expect(network.requests.map((uri) => uri.host), [
+        'dict.youdao.com',
+        'subtitle.example.com',
+      ]);
+    },
+  );
+
+  test(
     'generated translation freezes its target across chunks when preferences change',
     () async {
       final prefs = await SharedPreferences.getInstance();
@@ -59,10 +104,7 @@ void main() {
         cancelToken: CancelToken(),
         onProgress: (progress) {
           if (progress < 1) {
-            prefs.setString(
-              TranslationLanguagePreferencesNotifier.keyTargetLanguage,
-              'ja',
-            );
+            prefs.setString(TranslationScope.subtitle.targetKey, 'ja');
           }
         },
       );
@@ -72,12 +114,7 @@ void main() {
         'en',
       ]);
       expect(result.targetLocale, const Locale('en'));
-      expect(
-        prefs.getString(
-          TranslationLanguagePreferencesNotifier.keyTargetLanguage,
-        ),
-        'ja',
-      );
+      expect(prefs.getString(TranslationScope.subtitle.targetKey), 'ja');
     },
   );
 
@@ -175,7 +212,7 @@ void main() {
       );
       await expectLater(translate(), throwsStateError);
       const source = 'こんにちは\n物語';
-      final key = 'translation_cache_ja_en_${source.hashCode}';
+      final key = 'translation_cache_subtitle_ja_en_${source.hashCode}';
       final prefs = await SharedPreferences.getInstance();
       expect(prefs.getString(key), isNull);
       await prefs.setString(

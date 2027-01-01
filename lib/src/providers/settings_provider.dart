@@ -199,6 +199,50 @@ class TranslationLanguagePreferences {
   }
 }
 
+enum TranslationScope {
+  general(''),
+  subtitle('subtitle_');
+
+  const TranslationScope(this.prefix);
+  final String prefix;
+  String get sourceKey => '${prefix}translation_source';
+  String get targetKey =>
+      '$prefix${TranslationLanguagePreferencesNotifier.keyTargetLanguage}';
+  String get llmPrefix => '${prefix}llm_settings_';
+}
+
+// Snapshot the shared settings before either scope can change them.
+Future<SharedPreferences> translationPreferences() async {
+  final prefs = await SharedPreferences.getInstance();
+  const subtitle = TranslationScope.subtitle;
+  if (!prefs.containsKey(subtitle.sourceKey)) {
+    final keys = [
+      TranslationLanguagePreferencesNotifier.keyTargetLanguage,
+      for (final field in [
+        'api_url',
+        'api_key',
+        'model',
+        'prompt',
+        'concurrency',
+      ])
+        'llm_settings_$field',
+    ];
+    await Future.wait([
+      for (final key in keys)
+        if (prefs.get(key) case final String value)
+          prefs.setString('${subtitle.prefix}$key', value)
+        else if (prefs.get(key) case final int value)
+          prefs.setInt('${subtitle.prefix}$key', value),
+      prefs.setString(
+        subtitle.sourceKey,
+        prefs.getString(TranslationScope.general.sourceKey) ??
+            TranslationSource.google.value,
+      ),
+    ]);
+  }
+  return prefs;
+}
+
 class LLMSettings {
   static const int minConcurrency = 1;
   static const int maxConcurrency = 10;
@@ -217,6 +261,18 @@ class LLMSettings {
     this.prompt = '',
     this.concurrency = defaultConcurrency,
   });
+
+  factory LLMSettings.load(SharedPreferences prefs, TranslationScope scope) {
+    const defaults = LLMSettings();
+    final prefix = scope.llmPrefix;
+    return LLMSettings(
+      apiUrl: prefs.getString('${prefix}api_url') ?? defaults.apiUrl,
+      apiKey: prefs.getString('${prefix}api_key') ?? defaults.apiKey,
+      model: prefs.getString('${prefix}model') ?? defaults.model,
+      prompt: prefs.getString('${prefix}prompt') ?? defaults.prompt,
+      concurrency: normalizeConcurrency(prefs.getInt('${prefix}concurrency')),
+    );
+  }
 
   static int normalizeConcurrency(int? value) {
     final raw = value ?? defaultConcurrency;
@@ -243,24 +299,18 @@ class LLMSettings {
 }
 
 class LLMSettingsNotifier extends StateNotifier<LLMSettings> {
-  static const String _prefix = 'llm_settings_';
+  final TranslationScope scope;
+  String get _prefix => scope.llmPrefix;
 
-  LLMSettingsNotifier() : super(const LLMSettings()) {
+  LLMSettingsNotifier([this.scope = TranslationScope.general])
+    : super(const LLMSettings()) {
     _loadSettings();
   }
 
   Future<void> _loadSettings() async {
     try {
-      final prefs = await SharedPreferences.getInstance();
-      state = LLMSettings(
-        apiUrl: prefs.getString('${_prefix}api_url') ?? state.apiUrl,
-        apiKey: prefs.getString('${_prefix}api_key') ?? state.apiKey,
-        model: prefs.getString('${_prefix}model') ?? state.model,
-        prompt: prefs.getString('${_prefix}prompt') ?? state.prompt,
-        concurrency: LLMSettings.normalizeConcurrency(
-          prefs.getInt('${_prefix}concurrency'),
-        ),
-      );
+      final prefs = await translationPreferences();
+      if (mounted) state = LLMSettings.load(prefs, scope);
     } catch (e) {
       // ignore
     }
@@ -272,7 +322,7 @@ class LLMSettingsNotifier extends StateNotifier<LLMSettings> {
     );
     state = normalizedSettings;
     try {
-      final prefs = await SharedPreferences.getInstance();
+      final prefs = await translationPreferences();
       await prefs.setString('${_prefix}api_url', normalizedSettings.apiUrl);
       await prefs.setString('${_prefix}api_key', normalizedSettings.apiKey);
       await prefs.setString('${_prefix}model', normalizedSettings.model);
@@ -292,20 +342,27 @@ final llmSettingsProvider =
       return LLMSettingsNotifier();
     });
 
+final subtitleLLMSettingsProvider =
+    StateNotifierProvider<LLMSettingsNotifier, LLMSettings>((ref) {
+      return LLMSettingsNotifier(TranslationScope.subtitle);
+    });
+
 /// 翻译源设置
 class TranslationSourceNotifier extends StateNotifier<TranslationSource> {
-  static const String _preferenceKey = 'translation_source';
+  final TranslationScope scope;
+  String get _preferenceKey => scope.sourceKey;
 
-  TranslationSourceNotifier() : super(TranslationSource.google) {
+  TranslationSourceNotifier([this.scope = TranslationScope.general])
+    : super(TranslationSource.google) {
     _loadPreference();
   }
 
   Future<void> _loadPreference() async {
     try {
-      final prefs = await SharedPreferences.getInstance();
+      final prefs = await translationPreferences();
       final savedValue = prefs.getString(_preferenceKey);
 
-      if (savedValue != null) {
+      if (mounted && savedValue != null) {
         final source = TranslationSource.values.firstWhere(
           (s) => s.value == savedValue,
           orElse: () => TranslationSource.google,
@@ -313,14 +370,14 @@ class TranslationSourceNotifier extends StateNotifier<TranslationSource> {
         state = source;
       }
     } catch (e) {
-      state = TranslationSource.google;
+      if (mounted) state = TranslationSource.google;
     }
   }
 
   Future<void> updateSource(TranslationSource source) async {
     state = source;
     try {
-      final prefs = await SharedPreferences.getInstance();
+      final prefs = await translationPreferences();
       await prefs.setString(_preferenceKey, state.value);
     } catch (e) {
       // ignore
@@ -331,6 +388,11 @@ class TranslationSourceNotifier extends StateNotifier<TranslationSource> {
 final translationSourceProvider =
     StateNotifierProvider<TranslationSourceNotifier, TranslationSource>((ref) {
       return TranslationSourceNotifier();
+    });
+
+final subtitleTranslationSourceProvider =
+    StateNotifierProvider<TranslationSourceNotifier, TranslationSource>((ref) {
+      return TranslationSourceNotifier(TranslationScope.subtitle);
     });
 
 /// Controls whether translated lyrics are written to the subtitle library.
@@ -426,8 +488,10 @@ class TranslationLanguagePreferencesNotifier
     extends StateNotifier<TranslationLanguagePreferences> {
   static const String keyTargetLanguage = 'translation_target_language';
 
-  TranslationLanguagePreferencesNotifier()
-    : super(const TranslationLanguagePreferences()) {
+  final TranslationScope scope;
+  TranslationLanguagePreferencesNotifier([
+    this.scope = TranslationScope.general,
+  ]) : super(const TranslationLanguagePreferences()) {
     _preferencesLoad = _loadPreferences();
   }
 
@@ -440,10 +504,10 @@ class TranslationLanguagePreferencesNotifier
 
   Future<void> _loadPreferences() async {
     try {
-      final prefs = await SharedPreferences.getInstance();
+      final prefs = await translationPreferences();
       final preferences = TranslationLanguagePreferences(
         targetLanguage: TranslationTargetLanguage.fromValue(
-          prefs.getString(keyTargetLanguage),
+          prefs.getString(scope.targetKey),
         ),
       );
       if (!mounted) return;
@@ -463,8 +527,8 @@ class TranslationLanguagePreferencesNotifier
 
   Future<void> _savePreferences() async {
     try {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setString(keyTargetLanguage, state.targetLanguage.value);
+      final prefs = await translationPreferences();
+      await prefs.setString(scope.targetKey, state.targetLanguage.value);
     } catch (e) {
       // ignore
     }
@@ -479,17 +543,34 @@ final translationLanguagePreferencesProvider =
       return TranslationLanguagePreferencesNotifier();
     });
 
-final effectiveTranslationTargetLocaleProvider = FutureProvider<Locale>((
-  ref,
-) async {
-  final preferences = ref.read(translationLanguagePreferencesProvider.notifier);
+final subtitleTranslationLanguagePreferencesProvider =
+    StateNotifierProvider<
+      TranslationLanguagePreferencesNotifier,
+      TranslationLanguagePreferences
+    >((ref) {
+      return TranslationLanguagePreferencesNotifier(TranslationScope.subtitle);
+    });
+
+final effectiveTranslationTargetLocaleProvider = _targetLocaleProvider(
+  translationLanguagePreferencesProvider,
+);
+final effectiveSubtitleTranslationTargetLocaleProvider = _targetLocaleProvider(
+  subtitleTranslationLanguagePreferencesProvider,
+);
+
+FutureProvider<Locale> _targetLocaleProvider(
+  StateNotifierProvider<
+    TranslationLanguagePreferencesNotifier,
+    TranslationLanguagePreferences
+  >
+  provider,
+) => FutureProvider<Locale>((ref) async {
+  final preferences = ref.read(provider.notifier);
   final locales = ref.read(localeProvider.notifier);
   // Initial preference writes must finish before they become dependencies.
   await preferences.resolvedTargetLanguage();
   await locales.resolvedLocale();
-  final target = ref
-      .watch(translationLanguagePreferencesProvider)
-      .targetLanguage;
+  final target = ref.watch(provider).targetLanguage;
   final locale = ref.watch(localeProvider);
   if (locale == null && target == TranslationTargetLanguage.followApp) {
     final observer = _TranslationSystemLocaleObserver(ref.invalidateSelf);

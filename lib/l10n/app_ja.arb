@@ -357,6 +357,8 @@
   "llmTranslation": "LLM翻訳",
   "goToConfigure": "設定へ",
   "subtitlePrioritySettingSubtitle": "字幕ライブラリの優先度",
+  "generalTranslation": "通常の翻訳",
+  "subtitleTranslation": "字幕翻訳",
   "translationSource": "翻訳ソース",
   "llmSettings": "LLM設定",
   "llmSettingsSubtitle": "API URL、キー、モデル",

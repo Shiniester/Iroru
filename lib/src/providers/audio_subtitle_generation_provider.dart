@@ -276,7 +276,7 @@ final audioSubtitleGenerationProvider =
         ref.read(audioSubtitleGenerationServiceProvider).generate,
         translationRunner: (path, token, progress) async {
           final targetLocale = await ref.read(
-            effectiveTranslationTargetLocaleProvider.future,
+            effectiveSubtitleTranslationTargetLocaleProvider.future,
           );
           final save = await ref
               .read(autoSaveTranslatedLyricsProvider.notifier)

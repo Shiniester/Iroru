@@ -7,13 +7,18 @@ import '../utils/snackbar_util.dart';
 import '../widgets/settings_section.dart';
 
 class LLMSettingsScreen extends ConsumerStatefulWidget {
-  const LLMSettingsScreen({super.key});
+  const LLMSettingsScreen({super.key, this.scope = TranslationScope.general});
+  final TranslationScope scope;
 
   @override
   ConsumerState<LLMSettingsScreen> createState() => _LLMSettingsScreenState();
 }
 
 class _LLMSettingsScreenState extends ConsumerState<LLMSettingsScreen> {
+  StateNotifierProvider<LLMSettingsNotifier, LLMSettings>
+  get _settingsProvider => widget.scope == TranslationScope.subtitle
+      ? subtitleLLMSettingsProvider
+      : llmSettingsProvider;
   final _formKey = GlobalKey<FormState>();
   late TextEditingController _apiUrlController;
   late TextEditingController _apiKeyController;
@@ -24,7 +29,7 @@ class _LLMSettingsScreenState extends ConsumerState<LLMSettingsScreen> {
   @override
   void initState() {
     super.initState();
-    final settings = ref.read(llmSettingsProvider);
+    final settings = ref.read(_settingsProvider);
     _apiUrlController = TextEditingController(text: settings.apiUrl);
     _apiKeyController = TextEditingController(text: settings.apiKey);
     _modelController = TextEditingController(text: settings.model);
@@ -62,7 +67,7 @@ class _LLMSettingsScreenState extends ConsumerState<LLMSettingsScreen> {
         concurrency: _concurrency.toInt(),
       );
 
-      await ref.read(llmSettingsProvider.notifier).updateSettings(settings);
+      await ref.read(_settingsProvider.notifier).updateSettings(settings);
 
       if (mounted) {
         SnackBarUtil.showSuccess(context, S.of(context).settingsSaved);
@@ -72,15 +77,17 @@ class _LLMSettingsScreenState extends ConsumerState<LLMSettingsScreen> {
   }
 
   Future<void> _fillDefaultPrompt() async {
-    final prompt =
-        await TranslationService().getDefaultLLMPromptForCurrentLocale();
+    final prompt = await TranslationService(
+      widget.scope,
+    ).getDefaultLLMPromptForCurrentLocale();
     if (!mounted || _promptController.text.isNotEmpty) return;
     _promptController.text = prompt;
   }
 
   Future<void> _restoreDefaultPrompt() async {
-    _promptController.text =
-        await TranslationService().getDefaultLLMPromptForCurrentLocale();
+    _promptController.text = await TranslationService(
+      widget.scope,
+    ).getDefaultLLMPromptForCurrentLocale();
   }
 
   @override

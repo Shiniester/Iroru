@@ -2977,6 +2977,29 @@ void main() {
     },
   );
 
+  testWidgets('subtitle source changes leave general translation unchanged', (
+    tester,
+  ) async {
+    final reduced = ValueNotifier(true);
+    addTearDown(reduced.dispose);
+    await _pumpAudioScreen(tester, reduced, screen: const PreferencesScreen());
+    await tester.pumpAndSettle();
+    final context = tester.element(find.byType(PreferencesScreen));
+    final strings = S.of(context);
+    final container = ProviderScope.containerOf(context, listen: false);
+    expect(find.text(strings.generalTranslation), findsOneWidget);
+    expect(find.text(strings.subtitleTranslation), findsOneWidget);
+    final sources = find.text(strings.translationSource);
+    expect(sources, findsNWidgets(2));
+    await tester.ensureVisible(sources.last);
+    await tester.tap(sources.last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(TranslationSource.youdao.localizedName(context)));
+    await tester.pumpAndSettle();
+    expect(container.read(subtitleTranslationSourceProvider), TranslationSource.youdao);
+    expect(container.read(translationSourceProvider), TranslationSource.google);
+  });
+
   testWidgets('LLM configuration stays in the Settings tab history', (
     tester,
   ) async {
@@ -3004,7 +3027,7 @@ void main() {
     await tester.pumpAndSettle();
     final pageContext = tester.element(find.byType(PreferencesScreen));
     final strings = S.of(pageContext);
-    await tester.tap(find.text(strings.translationSource));
+    await tester.tap(find.text(strings.translationSource).first);
     await tester.pumpAndSettle();
     await tester.tap(
       find.text(TranslationSource.llm.localizedName(pageContext)),

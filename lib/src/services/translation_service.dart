@@ -17,9 +17,13 @@ import '../utils/chinese_script_converter.dart';
 final _log = LogService.instance;
 
 class TranslationService {
-  static final TranslationService _instance = TranslationService._internal();
-  factory TranslationService() => _instance;
-  TranslationService._internal();
+  static final _general = TranslationService._(TranslationScope.general);
+  static final _subtitle = TranslationService._(TranslationScope.subtitle);
+  factory TranslationService([
+    TranslationScope scope = TranslationScope.general,
+  ]) => scope == TranslationScope.subtitle ? _subtitle : _general;
+  TranslationService._(this.scope);
+  final TranslationScope scope;
 
   static String targetLanguageKey(Locale locale) {
     if (locale.languageCode == 'zh') {
@@ -96,7 +100,7 @@ class TranslationService {
   _TranslationLanguageConfig _getLanguageConfig(SharedPreferences prefs) {
     final appLocale = _getEffectiveLocaleFromPreferences(prefs);
     final targetLanguage = TranslationTargetLanguage.fromValue(
-      prefs.getString(TranslationLanguagePreferencesNotifier.keyTargetLanguage),
+      prefs.getString(scope.targetKey),
     );
     return _TranslationLanguageConfig(
       targetLocale: targetLanguage.resolveLocale(appLocale),
@@ -115,7 +119,7 @@ class TranslationService {
     String? sourceLang,
   }) async {
     try {
-      final prefs = await SharedPreferences.getInstance();
+      final prefs = await translationPreferences();
       return await _convertChineseLocally(
         text,
         _getLanguageConfig(prefs).targetLocale,
@@ -294,7 +298,7 @@ class TranslationService {
 
   /// 获取当前 locale 对应的默认 LLM prompt
   Future<String> getDefaultLLMPromptForCurrentLocale() async {
-    final prefs = await SharedPreferences.getInstance();
+    final prefs = await translationPreferences();
     final languageConfig = _getLanguageConfig(prefs);
     return getDefaultLLMPrompt(
       languageConfig.targetLocale,
@@ -311,8 +315,8 @@ class TranslationService {
   }) async {
     if (text.isEmpty) return text;
 
-    final prefs = await SharedPreferences.getInstance();
-    final selectedSource = prefs.getString('translation_source') ?? 'google';
+    final prefs = await translationPreferences();
+    final selectedSource = prefs.getString(scope.sourceKey) ?? 'google';
     final languageConfig = targetLocale == null
         ? _getLanguageConfig(prefs)
         : _TranslationLanguageConfig(targetLocale: targetLocale);
@@ -355,7 +359,7 @@ class TranslationService {
 
       // 特殊检查 LLM
       if (source == 'llm') {
-        final apiKey = prefs.getString('llm_settings_api_key') ?? '';
+        final apiKey = prefs.getString('${scope.llmPrefix}api_key') ?? '';
         if (apiKey.isEmpty) continue;
       }
 
@@ -382,6 +386,7 @@ class TranslationService {
         } else if (source == 'llm') {
           result = await _llmTranslator.translate(
             text,
+            scope: scope,
             sourceLang: languageConfig.llmSourceLanguageName(
               normalizedSourceLang,
             ),
@@ -468,7 +473,7 @@ class TranslationService {
   }) async {
     if (text.isEmpty) return text;
 
-    final prefs = await SharedPreferences.getInstance();
+    final prefs = await translationPreferences();
     final resolvedTarget =
         targetLocale ?? _getLanguageConfig(prefs).targetLocale;
     final localConversion = await _convertChineseLocally(
@@ -525,11 +530,11 @@ class TranslationService {
     }
 
     // 获取并发设置
-    final source = prefs.getString('translation_source') ?? 'google';
+    final source = prefs.getString(scope.sourceKey) ?? 'google';
     int concurrency = 1;
     if (source == 'llm') {
       concurrency = LLMSettings.normalizeConcurrency(
-        prefs.getInt('llm_settings_concurrency'),
+        prefs.getInt('${scope.llmPrefix}concurrency'),
       );
     }
 
@@ -628,7 +633,7 @@ class TranslationService {
 
   /// 生成缓存键（包含目标语言）
   String _getCacheKey(String text, String sourceLang, String targetLang) {
-    return '$_cachePrefix${sourceLang}_${targetLang}_${text.hashCode}';
+    return '$_cachePrefix${scope.prefix}${sourceLang}_${targetLang}_${text.hashCode}';
   }
 
   String _getLocalCacheKey(String text, String sourceLang, String targetLang) {

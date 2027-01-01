@@ -62,6 +62,16 @@ class TextPreviewScreen extends ConsumerStatefulWidget {
 }
 
 class _TextPreviewScreenState extends ConsumerState<TextPreviewScreen> {
+  TranslationScope get _translationScope =>
+      FileIconUtils.isLyricFile(widget.title)
+      ? TranslationScope.subtitle
+      : TranslationScope.general;
+
+  FutureProvider<Locale> get _targetLocaleProvider =>
+      _translationScope == TranslationScope.subtitle
+      ? effectiveSubtitleTranslationTargetLocaleProvider
+      : effectiveTranslationTargetLocaleProvider;
+
   static const TextStyle _contentTextStyle = TextStyle(
     fontFamily: 'monospace',
     fontSize: 14,
@@ -890,9 +900,7 @@ class _TextPreviewScreenState extends ConsumerState<TextPreviewScreen> {
           String? translated;
           String? translationTargetKey;
           if (GeneratedSubtitleStore.isGeneratedOriginalPath(localPath)) {
-            final targetLocale = await ref.read(
-              effectiveTranslationTargetLocaleProvider.future,
-            );
+            final targetLocale = await ref.read(_targetLocaleProvider.future);
             if (!mounted) return;
             translationTargetKey = TranslationService.targetLanguageKey(
               targetLocale,
@@ -915,9 +923,7 @@ class _TextPreviewScreenState extends ConsumerState<TextPreviewScreen> {
               }
             }
             if (!mounted) return;
-            final latestTarget = await ref.read(
-              effectiveTranslationTargetLocaleProvider.future,
-            );
+            final latestTarget = await ref.read(_targetLocaleProvider.future);
             if (translationTargetKey !=
                 TranslationService.targetLanguageKey(latestTarget)) {
               translated = null;
@@ -1025,9 +1031,7 @@ class _TextPreviewScreenState extends ConsumerState<TextPreviewScreen> {
     });
 
     try {
-      final targetLocale = await ref.read(
-        effectiveTranslationTargetLocaleProvider.future,
-      );
+      final targetLocale = await ref.read(_targetLocaleProvider.future);
       if (!mounted || generation != _translationGeneration) return;
       final targetKey = TranslationService.targetLanguageKey(targetLocale);
       _translationTargetKey = targetKey;
@@ -1037,7 +1041,7 @@ class _TextPreviewScreenState extends ConsumerState<TextPreviewScreen> {
           GeneratedSubtitleStore.isGeneratedOriginalPath(localPath);
       Future<String> translate(String text) =>
           widget.translateContentForTesting?.call(text) ??
-          TranslationService().translateLongText(
+          TranslationService(_translationScope).translateLongText(
             text,
             sourceLang: generated ? 'ja' : null,
             throwOnFailure: generated,
@@ -1059,9 +1063,7 @@ class _TextPreviewScreenState extends ConsumerState<TextPreviewScreen> {
           : await translate(sourceContent);
 
       if (!mounted || generation != _translationGeneration) return;
-      final latestTarget = await ref.read(
-        effectiveTranslationTargetLocaleProvider.future,
-      );
+      final latestTarget = await ref.read(_targetLocaleProvider.future);
       if (!mounted || generation != _translationGeneration) return;
       if (targetKey != TranslationService.targetLanguageKey(latestTarget)) {
         setState(() => _isTranslating = false);
@@ -1174,7 +1176,7 @@ class _TextPreviewScreenState extends ConsumerState<TextPreviewScreen> {
       _scheduleSearchMarkerLayout();
     }
 
-    ref.listen(effectiveTranslationTargetLocaleProvider, (_, next) {
+    ref.listen(_targetLocaleProvider, (_, next) {
       final target = next.valueOrNull;
       if (target == null ||
           _translationTargetKey == null ||

@@ -1029,6 +1029,12 @@ class SJa extends S {
   String get subtitlePrioritySettingSubtitle => '字幕ライブラリの優先度';
 
   @override
+  String get generalTranslation => '通常の翻訳';
+
+  @override
+  String get subtitleTranslation => '字幕翻訳';
+
+  @override
   String get translationSource => '翻訳ソース';
 
   @override

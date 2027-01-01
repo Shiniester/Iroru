@@ -4,6 +4,7 @@ import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:iroru/src/services/audio_download_segments.dart';
 import 'package:iroru/src/services/japanese_asmr_chapter_downloader.dart';
 import 'package:iroru/src/services/japanese_asmr_service.dart';
 import 'package:iroru/src/services/resumable_file_transfer.dart';
@@ -77,26 +78,31 @@ void main() {
   );
 
   test(
-    'downloads three segments concurrently and writes AAC in playlist order',
+    'refills the window before a slow segment finishes and writes AAC in order',
     () async {
+      const limit = AudioDownloadSegments.limit;
+      const count = limit + 2;
       final requests = <RequestOptions>[];
-      final releaseEarlier = Completer<void>();
+      final windowFull = Completer<void>();
+      final nextStarted = Completer<void>();
       var active = 0;
       var peak = 0;
       dio = _dioFor(
         requests,
         segments: [
-          for (var i = 0; i < 5; i++)
+          for (var i = 0; i < count; i++)
             _transportSegment(126000 + 90000 * i, frameMarkerBase: 46 * i),
         ],
         onSegment: (index) async {
           active++;
           if (active > peak) peak = active;
-          if (index < 2) {
-            await releaseEarlier.future.timeout(const Duration(seconds: 5));
-          } else if (index == 2) {
-            await pumpEventQueue();
-            Timer.run(releaseEarlier.complete);
+          if (index == limit - 1) {
+            windowFull.complete();
+            await nextStarted.future.timeout(const Duration(seconds: 5));
+          } else if (index < limit) {
+            await windowFull.future.timeout(const Duration(seconds: 5));
+          } else if (index == limit) {
+            nextStarted.complete();
           }
           active--;
         },
@@ -110,10 +116,11 @@ void main() {
         cancellation: RemoteAssetCancellation(),
       );
 
-      expect(peak, 3);
-      expect(bytes, 5 * 46 * 11);
+      expect(peak, limit);
+      expect(bytes, count * 46 * 11);
       expect(await output.readAsBytes(), [
-        for (var index = 0; index < 5 * 46; index++) ..._adtsFrame(index),
+        for (var index = 0; index < count * 46; index++)
+          ..._adtsFrame(index % 256),
       ]);
     },
   );
@@ -209,7 +216,10 @@ void main() {
     final requests = <RequestOptions>[];
     dio = _dioFor(
       requests,
-      segments: List.filled(5, _transportSegment(126000)),
+      segments: List.filled(
+        AudioDownloadSegments.limit + 1,
+        _transportSegment(126000),
+      ),
       onSegment: (index) async {
         if (index == 0) {
           await pumpEventQueue();
@@ -231,9 +241,7 @@ void main() {
       throwsA(isA<HttpException>()),
     );
     expect(requests.skip(1).map((request) => request.uri.path), [
-      '/segment-0.ts',
-      '/segment-1.ts',
-      '/segment-2.ts',
+      for (var i = 0; i < AudioDownloadSegments.limit; i++) '/segment-$i.ts',
     ]);
     expect(await output.exists(), isFalse);
   });

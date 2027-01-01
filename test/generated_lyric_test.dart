@@ -141,7 +141,7 @@ void main() {
       final expected = controller.loadRequestId;
       final lines = LyricParser.parse(await original.readAsString());
       await container
-          .read(translationLanguagePreferencesProvider.notifier)
+          .read(subtitleTranslationLanguagePreferencesProvider.notifier)
           .updateTargetLanguage(TranslationTargetLanguage.japanese);
       await controller.showGeneratedTranslation(
         track,
@@ -167,7 +167,7 @@ void main() {
       await controller.loadLyricFromLocalFile(original.path);
       expect(container.read(lyricControllerProvider).isTranslated, isFalse);
       await container
-          .read(translationLanguagePreferencesProvider.notifier)
+          .read(subtitleTranslationLanguagePreferencesProvider.notifier)
           .updateTargetLanguage(TranslationTargetLanguage.english);
       await controller.loadLyricFromLocalFile(original.path);
       expect(
@@ -175,9 +175,9 @@ void main() {
         'Hello',
       );
       await container
-          .read(translationLanguagePreferencesProvider.notifier)
+          .read(subtitleTranslationLanguagePreferencesProvider.notifier)
           .updateTargetLanguage(TranslationTargetLanguage.japanese);
-      await container.read(effectiveTranslationTargetLocaleProvider.future);
+      await container.read(effectiveSubtitleTranslationTargetLocaleProvider.future);
       await controller.toggleTranslation();
       expect(
         container.read(lyricControllerProvider).displayLyrics.single.text,

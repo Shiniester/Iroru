@@ -357,6 +357,8 @@
   "llmTranslation": "大模型翻译",
   "goToConfigure": "去配置",
   "subtitlePrioritySettingSubtitle": "字幕库优先级",
+  "generalTranslation": "普通翻译",
+  "subtitleTranslation": "字幕翻译",
   "translationSource": "翻译源",
   "llmSettings": "LLM设置",
   "llmSettingsSubtitle": "API 地址、密钥和模型",

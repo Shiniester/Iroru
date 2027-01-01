@@ -1057,6 +1057,12 @@ class SEn extends S {
   String get subtitlePrioritySettingSubtitle => 'Subtitle library priority';
 
   @override
+  String get generalTranslation => 'General translation';
+
+  @override
+  String get subtitleTranslation => 'Subtitle translation';
+
+  @override
   String get translationSource => 'Translation Source';
 
   @override

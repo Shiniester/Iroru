@@ -48,7 +48,7 @@ final class MpvAudioDecoder {
         'ao-pcm-file': pipe.path,
         'ao-pcm-waveheader': 'no',
         'audio-samplerate': '$_sampleRate',
-        'audio-channels': 'mono',
+        'audio-channels': 'stereo',
         'audio-format': 'float',
       }.entries) {
         decoder._setOption(option.key, option.value);
@@ -76,8 +76,8 @@ final class MpvAudioDecoder {
   /// Estimated output length. It is used for progress, never to truncate audio.
   int totalFrames = 0;
 
-  /// Reads at most [maxFrames] mono samples, or an empty list at end of file.
-  Future<Float32List> read(
+  /// Reads at most [maxFrames] stereo frames, or empty channels at end of file.
+  Future<({Float32List left, Float32List right})> read(
     int maxFrames, {
     void Function()? checkCancelled,
   }) async {
@@ -85,9 +85,9 @@ final class MpvAudioDecoder {
     if (maxFrames < 0 || maxFrames > 1 << 20) {
       throw RangeError.range(maxFrames, 0, 1 << 20, 'maxFrames');
     }
-    if (maxFrames == 0) return Float32List(0);
+    if (maxFrames == 0) return (left: Float32List(0), right: Float32List(0));
 
-    final bytes = Uint8List(maxFrames * sizeOf<Float>());
+    final bytes = Uint8List(maxFrames * 2 * sizeOf<Float>());
     var count = 0;
     var lastOutput = DateTime.now();
     while (count < bytes.length) {
@@ -112,8 +112,8 @@ final class MpvAudioDecoder {
       }
       await Future<void>.delayed(_pollDelay);
     }
-    final samples = _samples(bytes, count);
-    _framesRead += samples.length;
+    final samples = _stereoSamples(bytes, count);
+    _framesRead += samples.left.length;
     return samples;
   }
 
@@ -266,16 +266,33 @@ final class MpvAudioDecoder {
   String _error(int status) =>
       _mpv.mpv_error_string(status).cast<Utf8>().toDartString();
 
-  static Float32List _samples(Uint8List bytes, int length) {
-    if (length % sizeOf<Float>() != 0) {
-      throw StateError('libmpv returned an incomplete PCM sample.');
+  static ({Float32List left, Float32List right}) _stereoSamples(
+    Uint8List bytes,
+    int length,
+  ) {
+    final frameBytes = 2 * sizeOf<Float>();
+    if (length % frameBytes != 0) {
+      throw StateError('libmpv returned an incomplete PCM frame.');
     }
-    return Float32List.view(bytes.buffer, bytes.offsetInBytes, length ~/ 4);
+    final frameCount = length ~/ frameBytes;
+    final interleaved = Float32List.view(
+      bytes.buffer,
+      bytes.offsetInBytes,
+      length ~/ sizeOf<Float>(),
+    );
+    final left = Float32List(frameCount);
+    final right = Float32List(frameCount);
+    for (var frame = 0; frame < frameCount; frame++) {
+      left[frame] = interleaved[frame * 2];
+      right[frame] = interleaved[frame * 2 + 1];
+    }
+    return (left: left, right: right);
   }
 
   @visibleForTesting
-  static Float32List samplesForTesting(Uint8List bytes) =>
-      _samples(bytes, bytes.length);
+  static ({Float32List left, Float32List right}) stereoSamplesForTesting(
+    Uint8List bytes,
+  ) => _stereoSamples(bytes, bytes.length);
 
   @visibleForTesting
   int get bufferedBytesForTesting => (_pipe as _WindowsPipe).availableBytes;

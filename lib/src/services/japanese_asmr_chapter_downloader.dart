@@ -6,6 +6,7 @@ import 'dart:typed_data';
 import 'package:dio/dio.dart';
 
 import '../utils/audio_source_headers.dart';
+import 'audio_download_segments.dart';
 import 'audio_file_signature.dart';
 import 'resumable_file_transfer.dart';
 import 'remote_asset_cache.dart';
@@ -207,23 +208,16 @@ class JapaneseAsmrChapterDownloader {
       var writtenDurationTicks = 0;
       var writtenBytes = 0;
 
-      final batchSize = parallel ? 3 : 1;
-      var batch = <List<int>>[];
-      for (var i = 0; i < selectedSegments.length; i++) {
+      final segments = AudioDownloadSegments.ordered(
+        count: selectedSegments.length,
+        cancellation: cancellation,
+        parallel: parallel,
+        fetch: (index) => _fetchSegment(selectedSegments[index], cancelToken),
+      );
+      var segmentIndex = 0;
+      await for (final segmentBytes in segments) {
         _checkCancelled(cancellation);
-        if (i % batchSize == 0) {
-          // Future.wait keeps playlist order even if later segments arrive first.
-          batch = await Future.wait(
-            selectedSegments
-                .skip(i)
-                .take(batchSize)
-                .map((segment) => _fetchSegment(segment, cancelToken)),
-            eagerError: true,
-          );
-          _checkCancelled(cancellation);
-        }
-        final segment = selectedSegments[i];
-        final segmentBytes = batch[i % batchSize];
+        final segment = selectedSegments[segmentIndex++];
         final frames = _decodeTransportStream(segmentBytes, cancellation);
         if (frames.isEmpty) {
           throw const FormatException(

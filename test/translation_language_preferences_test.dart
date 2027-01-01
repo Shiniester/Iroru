@@ -217,6 +217,134 @@ void main() {
     );
   });
 
+  test('editing general translation first preserves legacy subtitle settings',
+      () async {
+    SharedPreferences.setMockInitialValues({
+      'translation_source': 'llm',
+      'translation_target_language': 'ja',
+      'llm_settings_api_url': 'https://legacy.example.com',
+      'llm_settings_api_key': 'legacy-key',
+      'llm_settings_model': 'legacy-model',
+      'llm_settings_prompt': 'Keep timestamps.',
+      'llm_settings_concurrency': 6,
+    });
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+    final source = container.read(translationSourceProvider.notifier);
+    final language =
+        container.read(translationLanguagePreferencesProvider.notifier);
+    final llm = container.read(llmSettingsProvider.notifier);
+    await _pumpAsyncPreferenceLoad();
+
+    await source.updateSource(TranslationSource.microsoft);
+    await language.updateTargetLanguage(TranslationTargetLanguage.english);
+    await llm.updateSettings(const LLMSettings());
+
+    final reloaded = ProviderContainer();
+    addTearDown(reloaded.dispose);
+    reloaded.read(translationSourceProvider);
+    reloaded.read(llmSettingsProvider);
+    reloaded.read(subtitleTranslationSourceProvider);
+    reloaded.read(subtitleLLMSettingsProvider);
+    await _pumpAsyncPreferenceLoad();
+
+    expect(
+      reloaded.read(translationSourceProvider),
+      TranslationSource.microsoft,
+    );
+    expect(reloaded.read(llmSettingsProvider).apiKey, isEmpty);
+    expect(
+      await reloaded.read(effectiveTranslationTargetLocaleProvider.future),
+      const Locale('en'),
+    );
+    expect(
+      reloaded.read(subtitleTranslationSourceProvider),
+      TranslationSource.llm,
+    );
+    expect(
+      await reloaded
+          .read(effectiveSubtitleTranslationTargetLocaleProvider.future),
+      const Locale('ja'),
+    );
+    final settings = reloaded.read(subtitleLLMSettingsProvider);
+    expect(settings.apiUrl, 'https://legacy.example.com');
+    expect(settings.apiKey, 'legacy-key');
+    expect(settings.model, 'legacy-model');
+    expect(settings.prompt, 'Keep timestamps.');
+    expect(settings.concurrency, 6);
+  });
+
+  test('general and subtitle translation settings persist independently',
+      () async {
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+    final source = container.read(translationSourceProvider.notifier);
+    final language =
+        container.read(translationLanguagePreferencesProvider.notifier);
+    final llm = container.read(llmSettingsProvider.notifier);
+    final subtitleSource =
+        container.read(subtitleTranslationSourceProvider.notifier);
+    final subtitleLanguage =
+        container.read(subtitleTranslationLanguagePreferencesProvider.notifier);
+    final subtitleLLM = container.read(subtitleLLMSettingsProvider.notifier);
+    await _pumpAsyncPreferenceLoad();
+
+    await source.updateSource(TranslationSource.youdao);
+    await language.updateTargetLanguage(TranslationTargetLanguage.english);
+    await llm.updateSettings(const LLMSettings(
+      apiUrl: 'https://general.example.com',
+      apiKey: 'general-key',
+      model: 'general-model',
+      prompt: 'Translate titles.',
+      concurrency: 2,
+    ));
+    await subtitleSource.updateSource(TranslationSource.llm);
+    await subtitleLanguage
+        .updateTargetLanguage(TranslationTargetLanguage.japanese);
+    await subtitleLLM.updateSettings(const LLMSettings(
+      apiUrl: 'https://subtitle.example.com',
+      apiKey: 'subtitle-key',
+      model: 'subtitle-model',
+      prompt: 'Keep timestamps.',
+      concurrency: 5,
+    ));
+
+    final reloaded = ProviderContainer();
+    addTearDown(reloaded.dispose);
+    reloaded.read(translationSourceProvider);
+    reloaded.read(subtitleTranslationSourceProvider);
+    reloaded.read(llmSettingsProvider);
+    reloaded.read(subtitleLLMSettingsProvider);
+    await _pumpAsyncPreferenceLoad();
+
+    expect(reloaded.read(translationSourceProvider), TranslationSource.youdao);
+    expect(
+      reloaded.read(subtitleTranslationSourceProvider),
+      TranslationSource.llm,
+    );
+    expect(
+      await reloaded.read(effectiveTranslationTargetLocaleProvider.future),
+      const Locale('en'),
+    );
+    expect(
+      await reloaded
+          .read(effectiveSubtitleTranslationTargetLocaleProvider.future),
+      const Locale('ja'),
+    );
+    final general = reloaded.read(llmSettingsProvider);
+    expect(general.apiUrl, 'https://general.example.com');
+    expect(general.apiKey, 'general-key');
+    expect(general.model, 'general-model');
+    expect(general.prompt, 'Translate titles.');
+    expect(general.concurrency, 2);
+    final subtitle = reloaded.read(subtitleLLMSettingsProvider);
+    expect(subtitle.apiUrl, 'https://subtitle.example.com');
+    expect(subtitle.apiKey, 'subtitle-key');
+    expect(subtitle.model, 'subtitle-model');
+    expect(subtitle.prompt, 'Keep timestamps.');
+    expect(subtitle.concurrency, 5);
+  });
+
   test('LLM settings normalize invalid concurrency values', () async {
     SharedPreferences.setMockInitialValues({
       'llm_settings_concurrency': 0,

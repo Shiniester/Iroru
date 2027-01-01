@@ -24,6 +24,7 @@ dependencies:
   
   # Network & API
   dio: ^5.4.0
+  pool: ^1.5.2
   translator: ^1.0.0
   
   # Audio & Video & Pdf

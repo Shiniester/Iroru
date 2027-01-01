@@ -221,7 +221,7 @@ void main() {
         'translation_cache_ja_${targetCode}_${expandedNames.hashCode}': _cache(
           'Translated memo.md\nTranslated nested folder',
         ),
-        'translation_cache_auto_${targetCode}_${source.hashCode}': _cache(
+        'translation_cache_subtitle_auto_${targetCode}_${source.hashCode}': _cache(
           'Translated subtitle',
         ),
       });

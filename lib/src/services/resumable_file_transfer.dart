@@ -6,6 +6,7 @@ import 'dart:typed_data';
 
 import 'package:path/path.dart' as p;
 
+import 'audio_download_segments.dart';
 import 'http_byte_range.dart';
 import 'remote_asset_cache.dart';
 
@@ -233,7 +234,7 @@ class ResumableFileTransfer {
       if (parallelRanges &&
           expectedAudio &&
           total != null &&
-          total - retainedPrefix - received >= 2 * _rangeSize &&
+          total - retainedPrefix - received >= 2 * _maxRangeSize &&
           validator != null &&
           validator.isNotEmpty &&
           (append ||
@@ -248,25 +249,28 @@ class ResumableFileTransfer {
           cancellation: ranges,
         );
         try {
-          while (retainedPrefix + received < total) {
-            if (cancellation.isCancelled) {
-              throw const HttpException('File transfer cancelled');
-            }
-            final start = retainedPrefix + received;
-            final end = math.min(total, start + 3 * _rangeSize);
-            // Only commit a contiguous prefix so pause and resume keep working.
-            final chunks = await Future.wait([
-              for (var offset = start; offset < end; offset += _rangeSize)
-                _readRange(
-                  request,
-                  validatorHeader: validatorHeader,
-                  total: total,
-                  start: offset,
-                ),
-            ], eagerError: true);
-            for (final chunk in chunks) {
-              await writeChunk(chunk);
-            }
+          final start = retainedPrefix + received;
+          final remaining = total - start;
+          // Spread shorter tracks evenly without issuing tiny tail requests.
+          final count = math.max(
+            (remaining / _maxRangeSize).ceil(),
+            math.min(AudioDownloadSegments.limit, remaining ~/ (256 * 1024)),
+          );
+          final size = (remaining / count).ceil();
+          final chunks = AudioDownloadSegments.ordered(
+            count: count,
+            cancellation: cancellation,
+            fetch: (index) => _readRange(
+              request,
+              validatorHeader: validatorHeader,
+              total: total,
+              start: start + index * size,
+              size: size,
+            ),
+          );
+          // Only commit a contiguous prefix so pause and resume keep working.
+          await for (final chunk in chunks) {
+            await writeChunk(chunk);
           }
         } on FileSystemException {
           rethrow;
@@ -319,22 +323,30 @@ class ResumableFileTransfer {
     return ResumableFileTransferResult(totalBytes: totalLength);
   }
 
-  static const _rangeSize = 1024 * 1024;
+  static const _maxRangeSize = 1024 * 1024;
+  static const _rangeIdleTimeout = Duration(seconds: 25);
 
   Future<Uint8List> _readRange(
     RemoteAssetTransportRequest request, {
     required String validatorHeader,
     required int total,
     required int start,
+    required int size,
   }) async {
-    final end = math.min(total, start + _rangeSize);
-    final response = await _transport.open(
-      RemoteAssetTransportRequest(
-        uri: request.uri,
-        headers: {...request.headers, 'Range': 'bytes=$start-${end - 1}'},
-        cancellation: request.cancellation,
-      ),
-    );
+    final end = math.min(total, start + size);
+    final response = await _transport
+        .open(
+          RemoteAssetTransportRequest(
+            uri: request.uri,
+            headers: {...request.headers, 'Range': 'bytes=$start-${end - 1}'},
+            cancellation: request.cancellation,
+          ),
+        )
+        .timeout(
+          _rangeIdleTimeout,
+          onTimeout: () =>
+              throw const HttpException('Audio range request timed out'),
+        );
     try {
       final plan = resolveByteRangeResponse(
         statusCode: response.statusCode,
@@ -362,7 +374,12 @@ class ResumableFileTransfer {
     }
     final bytes = Uint8List(end - start);
     var length = 0;
-    await for (final chunk in response.stream) {
+    // A stalled first range must not hold the shared window indefinitely.
+    final stream = response.stream.timeout(
+      _rangeIdleTimeout,
+      onTimeout: (_) => request.cancellation.cancel(),
+    );
+    await for (final chunk in stream) {
       if (length + chunk.length > bytes.length) {
         throw const FormatException('Audio range exceeded declared length');
       }

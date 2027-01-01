@@ -352,7 +352,7 @@ final playerSubtitleCandidatesProvider =
       );
       final details = await ref.watch(playerWorkDetailsProvider.future);
       final targetLocale = await ref.watch(
-        effectiveTranslationTargetLocaleProvider.future,
+        effectiveSubtitleTranslationTargetLocaleProvider.future,
       );
       return const PlayerSubtitleCandidateRepository().load(
         track: track,

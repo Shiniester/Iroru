@@ -45,8 +45,9 @@ void main() {
         ),
         throwsA(isA<HttpException>()),
       );
-      expect(transport.peak, 3);
-      expect(transport.requests, hasLength(4));
+      // Four MiB can use sixteen 256 KiB ranges.
+      expect(transport.peak, 16);
+      expect(transport.requests, hasLength(17));
       expect(await partial.length(), progress.last);
       expect(
         listEquals(
@@ -63,7 +64,10 @@ void main() {
         expectedAudio: true,
         parallelRanges: true,
       );
-      expect(transport.requests[4].headers['Range'], 'bytes=${progress.last}-');
+      expect(
+        transport.requests[17].headers['Range'],
+        'bytes=${progress.last}-',
+      );
       expect(
         transport.requests
             .skip(1)
@@ -105,7 +109,7 @@ void main() {
         parallelRanges: true,
       );
       expect(listEquals(await partial.readAsBytes(), transport.data), isTrue);
-      expect(transport.requests[4].headers['Range'], 'bytes=128-');
+      expect(transport.requests[17].headers['Range'], 'bytes=128-');
       expect(transport.requests.last.headers['Range'], isNull);
     },
   );

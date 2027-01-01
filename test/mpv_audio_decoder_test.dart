@@ -7,15 +7,29 @@ import 'package:iroru/src/services/mpv_audio_decoder.dart';
 import 'package:path/path.dart' as p;
 
 void main() {
-  test('PCM conversion rejects incomplete float samples', () {
-    final bytes = Uint8List(8);
+  test('PCM conversion keeps stereo channels separate and ordered', () {
+    final bytes = Uint8List(16);
     final values = ByteData.sublistView(bytes)
       ..setFloat32(0, 0.5, Endian.host)
-      ..setFloat32(4, -0.25, Endian.host);
+      ..setFloat32(4, -0.25, Endian.host)
+      ..setFloat32(8, 0.75, Endian.host)
+      ..setFloat32(12, -1, Endian.host);
+    final samples = MpvAudioDecoder.stereoSamplesForTesting(bytes);
 
-    expect(MpvAudioDecoder.samplesForTesting(bytes), [0.5, -0.25]);
+    expect(samples.left, [0.5, 0.75]);
+    expect(samples.right, [-0.25, -1]);
     expect(
-      () => MpvAudioDecoder.samplesForTesting(values.buffer.asUint8List(0, 7)),
+      () => MpvAudioDecoder.stereoSamplesForTesting(
+        values.buffer.asUint8List(0, 12),
+      ),
+      throwsStateError,
+    );
+  });
+
+  test('PCM conversion rejects an incomplete float sample', () {
+    final bytes = Uint8List(7);
+    expect(
+      () => MpvAudioDecoder.stereoSamplesForTesting(bytes),
       throwsStateError,
     );
   });
@@ -35,13 +49,18 @@ void main() {
         var peak = 0.0;
         while (true) {
           final samples = await decoder.read(511);
-          if (samples.isEmpty) break;
-          expect(samples.length, lessThanOrEqualTo(511));
-          for (final sample in samples) {
+          if (samples.left.isEmpty) {
+            expect(samples.right, isEmpty);
+            break;
+          }
+          expect(samples.left.length, lessThanOrEqualTo(511));
+          expect(samples.right, hasLength(samples.left.length));
+          expect(samples.left, samples.right);
+          for (final sample in samples.left) {
             expect(sample.isFinite, isTrue);
             if (sample.abs() > peak) peak = sample.abs();
           }
-          frames += samples.length;
+          frames += samples.left.length;
         }
         expect(frames, inInclusiveRange(30400, 33600));
         expect(peak, greaterThan(0));
@@ -63,8 +82,12 @@ void main() {
       );
       final decoder = MpvAudioDecoder.open(file.path);
       try {
-        expect(await decoder.read(16000), hasLength(4000));
-        expect(await decoder.read(16000), isEmpty);
+        final samples = await decoder.read(16000);
+        expect(samples.left, hasLength(4000));
+        expect(samples.right, samples.left);
+        final end = await decoder.read(16000);
+        expect(end.left, isEmpty);
+        expect(end.right, isEmpty);
       } finally {
         await decoder.close();
       }
@@ -72,6 +95,41 @@ void main() {
       await directory.delete(recursive: true);
     }
   }, skip: skipLibmpv);
+
+  test(
+    'reads stereo channels in bounded frames without mixing them',
+    () async {
+      final directory = await Directory.systemTemp.createTemp('iroru-mpv-');
+      try {
+        final file = await _writeWave(
+          directory,
+          sampleCount: 4000,
+          stereo: true,
+        );
+        final decoder = MpvAudioDecoder.open(file.path);
+        try {
+          var frames = 0;
+          while (true) {
+            final samples = await decoder.read(37);
+            expect(samples.right, hasLength(samples.left.length));
+            if (samples.left.isEmpty) break;
+            expect(samples.left.length, lessThanOrEqualTo(37));
+            for (var frame = 0; frame < samples.left.length; frame++) {
+              expect(samples.left[frame], closeTo(0.25, 0.002));
+              expect(samples.right[frame], closeTo(-0.5, 0.002));
+            }
+            frames += samples.left.length;
+          }
+          expect(frames, 4000);
+        } finally {
+          await decoder.close();
+        }
+      } finally {
+        await directory.delete(recursive: true);
+      }
+    },
+    skip: skipLibmpv,
+  );
 
   test('parallel audio decoders keep their PCM streams separate', () async {
     final directory = await Directory.systemTemp.createTemp('iroru-mpv-');
@@ -84,7 +142,7 @@ void main() {
         );
         final decoder = MpvAudioDecoder.open(file.path);
         try {
-          return (await decoder.read(16000)).length;
+          return (await decoder.read(16000)).left.length;
         } finally {
           await decoder.close();
         }
@@ -104,7 +162,7 @@ void main() {
         final decoder = MpvAudioDecoder.open(file.path);
         try {
           await Future<void>.delayed(const Duration(milliseconds: 25));
-          expect(await decoder.read(16000), hasLength(4000));
+          expect((await decoder.read(16000)).left, hasLength(4000));
         } finally {
           await decoder.close();
         }
@@ -161,7 +219,7 @@ void main() {
       try {
         final file = await _writeWave(directory, sampleCount: 48000);
         final decoder = MpvAudioDecoder.open(file.path);
-        expect(await decoder.read(1), hasLength(1));
+        expect((await decoder.read(1)).left, hasLength(1));
         var checks = 0;
         await expectLater(
           decoder.read(
@@ -220,10 +278,13 @@ Future<File> _writeWave(
   Directory directory, {
   String fileName = 'audio.wav',
   int sampleCount = 32000,
+  bool stereo = false,
 }) async {
   const sampleRate = 16000;
   const bytesPerSample = 2;
-  final dataLength = sampleCount * bytesPerSample;
+  final channels = stereo ? 2 : 1;
+  final frameBytes = channels * bytesPerSample;
+  final dataLength = sampleCount * frameBytes;
   final bytes = Uint8List(44 + dataLength);
   final data = ByteData.sublistView(bytes);
 
@@ -237,20 +298,22 @@ Future<File> _writeWave(
   writeAscii(12, 'fmt ');
   data.setUint32(16, 16, Endian.little);
   data.setUint16(20, 1, Endian.little);
-  data.setUint16(22, 1, Endian.little);
+  data.setUint16(22, channels, Endian.little);
   data.setUint32(24, sampleRate, Endian.little);
-  data.setUint32(28, sampleRate * bytesPerSample, Endian.little);
-  data.setUint16(32, bytesPerSample, Endian.little);
+  data.setUint32(28, sampleRate * frameBytes, Endian.little);
+  data.setUint16(32, frameBytes, Endian.little);
   data.setUint16(34, 8 * bytesPerSample, Endian.little);
   writeAscii(36, 'data');
   data.setUint32(40, dataLength, Endian.little);
   for (var index = 0; index < sampleCount; index++) {
+    final offset = 44 + index * frameBytes;
+    if (stereo) {
+      data.setInt16(offset, 8192, Endian.little);
+      data.setInt16(offset + bytesPerSample, -16384, Endian.little);
+      continue;
+    }
     final sample = math.sin(2 * math.pi * 440 * index / sampleRate) * 0.35;
-    data.setInt16(
-      44 + index * bytesPerSample,
-      (sample * 32767).round(),
-      Endian.little,
-    );
+    data.setInt16(offset, (sample * 32767).round(), Endian.little);
   }
 
   final file = File(p.join(directory.path, fileName));

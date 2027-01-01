@@ -64,9 +64,6 @@ class DownloadService implements DownloadTaskRepository {
   int _activeDownloadCount = 0;
   bool _isProcessingQueue = false;
 
-  // Large queues already use multiple connections across files.
-  bool get _allowParallelRanges => _activeDownloadCount <= 2;
-
   // 用于延迟保存任务，避免频繁 I/O 操作
   Timer? _saveTimer;
   bool _needsSave = false;
@@ -992,7 +989,6 @@ class DownloadService implements DownloadTaskRepository {
           endTimeMs: task.endTimeMs,
           outputFile: tempFile,
           cancellation: cancelToken,
-          parallel: _allowParallelRanges,
           resolveOriginalDownloadUrl: (url) async {
             final resolverToken = CancelToken();
             if (cancelToken.isCancelled) resolverToken.cancel();
@@ -1148,7 +1144,7 @@ class DownloadService implements DownloadTaskRepository {
                   : japaneseAsmrRequestHeaders
             : StorageService.serverCookieHeaders,
         expectedAudio: isAudio,
-        parallelRanges: task.workId < 0 && isAudio && _allowParallelRanges,
+        parallelRanges: task.workId < 0 && isAudio,
         onProgress: (received, total) {
           if (total != null) {
             // 诊断：检测服务器报告的总大小是否变化（可能导致进度条跳变）

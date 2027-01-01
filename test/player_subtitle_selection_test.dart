@@ -63,9 +63,9 @@ void main() {
       'localPath': japanese.path,
     }, workId: 42);
     await container
-        .read(translationLanguagePreferencesProvider.notifier)
+        .read(subtitleTranslationLanguagePreferencesProvider.notifier)
         .updateTargetLanguage(TranslationTargetLanguage.zhHant);
-    await container.read(effectiveTranslationTargetLocaleProvider.future);
+    await container.read(effectiveSubtitleTranslationTargetLocaleProvider.future);
     await Future<void>.delayed(Duration.zero);
     expect(
       container.read(lyricControllerProvider).source?.localPath,
