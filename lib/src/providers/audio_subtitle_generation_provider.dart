@@ -433,6 +433,7 @@ class AudioSubtitleActions {
         selectedFile: variant.source,
         workId: work.id,
         albumTitle: work.title,
+        artworkUrl: work.coverUrl,
         unknownTitle: variant.title,
         subtitleWorkDirPath: workDirPath,
         resolveUrl: (file) => workDirPath != null
@@ -457,6 +458,7 @@ class AudioSubtitleActions {
             title: variant.title,
             url: '',
             album: work.title,
+            artworkUrl: work.coverUrl,
             workId: work.id,
             hash: FileTreeUtils.property(variant.source, 'hash')?.toString(),
             startTimeMs:

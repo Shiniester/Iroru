@@ -660,7 +660,7 @@ class _FileExplorerWidgetState extends ConsumerState<FileExplorerWidget> {
         DownloadFilePathService.annotateFileTreeWithLocalPaths(_rootFiles);
     if (annotatedTree.isNotEmpty) workMetadata['children'] = annotatedTree;
     final size = FileTreeUtils.property(file, 'size');
-    final coverUrl = host.isEmpty
+    final coverUrl = host.isEmpty && !_work.isJapaneseAsmr
         ? null
         : _work.getCoverImageUrl(host, token: token);
     try {

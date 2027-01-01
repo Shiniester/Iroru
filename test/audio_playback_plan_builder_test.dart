@@ -21,6 +21,30 @@ const _work = Work(
 );
 
 void main() {
+  test(
+    'downloaded JP-ASMR tracks prefer local artwork and fall back to the work cover',
+    () async {
+      const work = Work(
+        id: -31,
+        title: 'Work',
+        coverUrl: 'https://jp.example/cover.jpg',
+      );
+      final file = audioItem('chapter.aac', hash: 'jp-31-chapter-5000');
+      for (final cover in [null, 'file:///downloads/cover.jpg']) {
+        final plan = await const AudioPlaybackPlanBuilder().build(
+          fileTree: [file],
+          parentPath: '',
+          selectedFile: file,
+          resolveUrl: (_) async => 'file:///downloads/chapter.aac',
+          work: work,
+          unknownTitle: 'Unknown',
+          artworkUrl: cover,
+        );
+        expect(plan.queue!.tracks.single.artworkUrl, cover ?? work.coverUrl);
+      }
+    },
+  );
+
   test('queues translated names without changing original audio identity', () async {
     final first = audioItem('original.wav');
     final second = audioItem('untranslated.wav');

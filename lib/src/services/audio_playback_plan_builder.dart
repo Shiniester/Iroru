@@ -88,7 +88,7 @@ class AudioPlaybackPlanBuilder {
       albumTitle: work.title,
       unknownTitle: unknownTitle,
       artist: _artistInfo(work),
-      artworkUrl: artworkUrl,
+      artworkUrl: artworkUrl ?? (work.isJapaneseAsmr ? work.coverUrl : null),
       subtitleWorkDirPath: subtitleWorkDirPath,
       translatedTitles: translatedTitles,
       translatedAlbumTitle: translatedAlbumTitle,

@@ -2056,6 +2056,18 @@ class AudioPlayerService {
     );
   }
 
+  // Downloaded chapters already start at zero. Use the online bounds only
+  // for the seek range, never as an offset into the local file.
+  Duration? _localChapterDuration(AudioTrack? track) {
+    if (track == null || !LocalFileUrl.isLocalFileUrl(track.url)) return null;
+    final start = track.startTimeMs;
+    if (start == null) return null;
+    final end = track.endTimeMs;
+    if (end != null && end > start) return Duration(milliseconds: end - start);
+    final length = track.duration;
+    return length != null && length > Duration.zero ? length : null;
+  }
+
   Future<void> _waitForNativeWindowReady(_TrackLoadRequest request) async {
     if (_player.currentIndex != 1 ||
         _nativePreparedTrackId != request.track.id) {
@@ -2228,7 +2240,7 @@ class AudioPlayerService {
         album: displayAlbum ?? '',
         title: displayTitle,
         artist: track.artist ?? '',
-        duration: track.duration,
+        duration: _localChapterDuration(track) ?? track.duration,
         artUri: displayArtworkUrl != null ? Uri.parse(displayArtworkUrl) : null,
       ),
     );
@@ -3619,7 +3631,7 @@ class AudioPlayerService {
 
   Future<void> seekForward(Duration duration) async {
     final currentPosition = _relativeSeekBasePosition();
-    final totalDuration = _player.duration;
+    final totalDuration = this.duration;
     final newPosition = currentPosition + duration;
     await seek(
       totalDuration != null && newPosition > totalDuration
@@ -4091,7 +4103,9 @@ class AudioPlayerService {
   Stream<Duration> get positionStream => _player.positionStream;
   Stream<PositionDiscontinuity> get positionDiscontinuityStream =>
       _player.positionDiscontinuityStream;
-  Stream<Duration?> get durationStream => _player.durationStream;
+  Stream<Duration?> get durationStream => _player.durationStream.map(
+    (value) => _localChapterDuration(currentTrack) ?? value,
+  );
   Stream<List<AudioTrack>> get queueStream => _queueController.stream;
   Stream<AudioTrack?> get currentTrackStream => _currentTrackController.stream;
   Stream<AudioSliceState> get sliceStateStream => _sliceStateController.stream;
@@ -4127,7 +4141,8 @@ class AudioPlayerService {
   }
 
   Duration get position => _player.position;
-  Duration? get duration => _player.duration;
+  Duration? get duration =>
+      _localChapterDuration(currentTrack) ?? _player.duration;
   bool get playing => _player.playing;
   PlayerState get playerState => _player.playerState;
 
@@ -4374,7 +4389,7 @@ class AudioPlayerService {
       audioSliceTrackKey(currentTrack!) == trackKey;
 
   int? _sliceDurationMs(AudioTrack track) =>
-      _player.duration?.inMilliseconds ?? track.duration?.inMilliseconds;
+      duration?.inMilliseconds ?? track.duration?.inMilliseconds;
 
   Future<T> _serializeSliceMutation<T>(Future<T> Function(int) action) async {
     // An older write must not clear a newly marked start.

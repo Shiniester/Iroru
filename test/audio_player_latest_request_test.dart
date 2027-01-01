@@ -301,6 +301,56 @@ void main() {
     },
   );
 
+  test(
+    'downloaded chapters keep their own seek range across track changes',
+    () async {
+      final file = await File(
+        '${cacheRoot.path}/chapter.aac',
+      ).writeAsBytes([1, 2, 3]);
+      final chapter = AudioTrack(
+        id: 'jp-31-chapter-5000',
+        title: 'Chapter.aac',
+        url: file.uri.toString(),
+        workId: -31,
+        startTimeMs: 5000,
+        endTimeMs: 12000,
+        duration: player.duration,
+      );
+      final lastChapter = AudioTrack(
+        id: 'jp-31-chapter-12000',
+        title: 'Last.aac',
+        url: file.uri.toString(),
+        workId: -31,
+        startTimeMs: 12000,
+        duration: const Duration(seconds: 18),
+      );
+      final container = ProviderContainer(
+        overrides: [audioPlayerServiceProvider.overrideWithValue(service)],
+      );
+      addTearDown(container.dispose);
+      await service.updateQueue([chapter, lastChapter, tracks.first]);
+      expect(player.duration, const Duration(minutes: 5));
+      expect(
+        await container.read(durationProvider.future),
+        const Duration(seconds: 7),
+      );
+      expect(await service.durationStream.first, const Duration(seconds: 7));
+      await service.seekForward(const Duration(seconds: 10));
+      expect(player.seeks.last, const Duration(seconds: 7));
+
+      await service.skipToNext();
+      await until(
+        () =>
+            container.read(durationProvider).valueOrNull ==
+            const Duration(seconds: 18),
+      );
+      await service.skipToNext();
+      await until(
+        () => container.read(durationProvider).valueOrNull == player.duration,
+      );
+    },
+  );
+
   test('next during A loading merges B and C and publishes only C', () async {
     final published = <String?>[];
     final loading = <bool>[];

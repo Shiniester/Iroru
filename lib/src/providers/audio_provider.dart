@@ -109,6 +109,12 @@ final positionDiscontinuityProvider = StreamProvider<PositionDiscontinuity>((
 // Duration Provider
 final durationProvider = StreamProvider<Duration?>((ref) {
   final service = ref.watch(audioPlayerServiceProvider);
+  // The engine may report the same duration for consecutive chapters.
+  ref.watch(
+    currentTrackProvider.select(
+      (track) => track.valueOrNull ?? service.currentTrack,
+    ),
+  );
   return _withInitialValue(service.duration, service.durationStream);
 });
 

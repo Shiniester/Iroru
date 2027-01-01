@@ -305,6 +305,55 @@ void main() {
   }
 
   test(
+    'JP-ASMR subtitle downloads include the chapter bounds and cover',
+    () async {
+      SharedPreferences.setMockInitialValues({});
+      await StorageService.initCritical();
+      const work = Work(
+        id: -31,
+        title: 'Work',
+        coverUrl: 'https://jp.example/cover.jpg',
+      );
+      final files = [
+        {
+          'type': 'audio',
+          'title': 'Chapter.aac',
+          'hash': 'jp-31-chapter-5000',
+          'mediaStreamUrl': 'https://jp.example/work.m3u8',
+          'mediaDownloadUrl': 'https://jp.example/work.m3u8',
+          'startTimeMs': 5000,
+          'endTimeMs': 12000,
+        },
+      ];
+      final container = ProviderContainer(
+        overrides: [
+          audioSubtitleGenerationServiceProvider.overrideWithValue(
+            _DelayedGenerationService(
+              (_, _, _) async =>
+                  (status: AudioSubtitleGenerationStatus.skipped, path: null),
+            ),
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+      await container
+          .read(audioSubtitleActionsProvider)
+          .startWork(
+            work: work,
+            fileTree: files,
+            variants: const PlayerAudioVariantClassifier().scan(files),
+          );
+      final request = container
+          .read(audioSubtitleGenerationProvider)
+          .single
+          .request;
+      expect(request.track.startTimeMs, 5000);
+      expect(request.track.endTimeMs, 12000);
+      expect(request.track.artworkUrl, work.coverUrl);
+    },
+  );
+
+  test(
     'restored Japanese ASMR chapter loads chapter metadata without login',
     () async {
       SharedPreferences.setMockInitialValues({});
